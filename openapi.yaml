@@ -1,0 +1,1743 @@
+openapi: 3.0.3
+info:
+  title: EndProtocol Cloud API
+  version: "1.0.0"
+  description: |
+    EndProtocol 云端签到 Worker API：账户注册/登录、同意与云端数据托管（凭据存 R2，索引与状态存 D1）、
+    角色签到索引、手动一键签到、UTC+8 08:00 定时签到与 16:00 失败重试、总览与签到历史。
+
+    - 认证：Bearer Token（`Authorization: Bearer <token>`）。
+    - 时间：API 时间戳为 UTC ISO 8601；业务日期 `runDate` / `today.date` 为 UTC+8 `YYYY-MM-DD`。
+    - 错误格式统一为 `{ "error", "code", "details?" }`。
+    - 人机验证：启用 Turnstile 时，`POST /auth/register` 与 `POST /auth/login` 必须携带 `turnstileToken`（action 分别为 `register` / `login`，单次有效约 300 秒）。
+    - 仅客户端上传：`PUT /data` 必须携带请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 不提供上传入口。
+    - 403 用于人机验证失败（`TURNSTILE_FAILED`）与网页端违规上传（`CLIENT_UPLOAD_REQUIRED`）；429 为预留限流响应，当前未启用。
+    - 默认托管实例为 `https://cloud.msk-network.cn`；项目支持自托管，可在 EndProtocol 客户端配置任意兼容服务地址。
+servers:
+  - url: https://cloud.msk-network.cn/api/v1
+    description: Hosted production (self-hostable; replace with your own domain)
+  - url: http://127.0.0.1:8787/api/v1
+    description: Local development
+security:
+  - bearerAuth: []
+tags:
+  - name: System
+    description: 服务元信息与健康检查
+  - name: Auth
+    description: 注册、登录、登出与会话
+  - name: Account
+    description: 当前用户资料、密码与账户删除
+  - name: Data
+    description: 同意与云端数据托管
+  - name: Overview
+    description: Dashboard 总览与计划状态
+  - name: Roles
+    description: 角色签到索引与云端签到开关
+  - name: Check-ins
+    description: 手动/定时签到任务与结果
+
+paths:
+  /:
+    get:
+      tags: [System]
+      operationId: getApiInfo
+      summary: 获取 API 根信息
+      description: 公开端点，返回服务名、版本与健康检查路径。
+      security: []
+      responses:
+        "200":
+          description: 服务信息
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [service, version, health]
+                properties:
+                  service:
+                    type: string
+                    example: endprotocol-cloud
+                  version:
+                    type: string
+                    example: 1.0.0
+                  health:
+                    type: string
+                    example: /api/v1/health
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: 健康检查与计划配置
+      description: 公开端点。返回服务时间、当前同意版本、定时计划（UTC 与 UTC+8 对应关系）、Turnstile 公开配置（是否启用与 siteKey）以及上传模式（仅客户端上传）。
+      security: []
+      responses:
+        "200":
+          description: 服务健康
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /auth/register:
+    post:
+      tags: [Auth]
+      operationId: registerUser
+      summary: 注册账户并创建会话
+      description: 使用邮箱和密码注册，立即返回 30 天有效的 Bearer Token。启用 Turnstile 时必须提供通过 `register` action 验证的 `turnstileToken`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterRequest"
+      responses:
+        "201":
+          description: 注册成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /auth/login:
+    post:
+      tags: [Auth]
+      operationId: loginUser
+      summary: 登录并创建会话
+      description: 邮箱密码登录，返回新的 Bearer Token。启用 Turnstile 时必须提供通过 `login` action 验证的 `turnstileToken`。
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: 登录成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+
+  /auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logoutUser
+      summary: 登出当前会话
+      description: 使当前 Bearer Token 失效。
+      responses:
+        "200":
+          description: 已登出
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /me:
+    get:
+      tags: [Account]
+      operationId: getMe
+      summary: 获取当前用户与同意要求
+      description: 返回当前用户信息、服务端要求的同意版本与服务时间。
+      responses:
+        "200":
+          description: 当前用户信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MeResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    patch:
+      tags: [Account]
+      operationId: updateMe
+      summary: 更新当前用户资料
+      description: 更新显示名称或每日自动签到开关，至少提供一个字段。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateMeRequest"
+      responses:
+        "200":
+          description: 更新后的用户
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      tags: [Account]
+      operationId: deleteMe
+      summary: 删除账户及其全部云端数据
+      description: 校验当前密码后彻底删除账户、会话、R2 文件、角色索引、签到记录与审计日志。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DeleteMeRequest"
+      responses:
+        "204":
+          description: 账户已删除，无响应体
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /me/password:
+    post:
+      tags: [Account]
+      operationId: changePassword
+      summary: 修改密码
+      description: 校验当前密码后设置新密码，并使其他会话失效，当前会话保持有效。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChangePasswordRequest"
+      responses:
+        "200":
+          description: 密码已修改
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OkResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /data:
+    get:
+      tags: [Data]
+      operationId: getDataSummary
+      summary: 获取云端数据摘要
+      description: 返回同意状态、上传修订号、账号/角色计数与脱敏后的账号列表；不返回任何凭据。
+      responses:
+        "200":
+          description: 云端数据摘要
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DataResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    put:
+      tags: [Data]
+      operationId: uploadData
+      summary: 同意并上传云端数据
+      description: |
+        必须显式传入 `consent: true` 且 `consentVersion` 等于当前要求版本。
+        必须携带 `X-EndProtocol-Client: endprotocol` 请求头；网页 Dashboard 不提供上传功能，缺少或错误的请求头返回 403 `CLIENT_UPLOAD_REQUIRED`。
+        上传会写入 R2 `users/{userId}/profile.json`，递增修订号，并重建 D1 `role_index`。
+        请求体上限 1 MB。
+      parameters:
+        - name: X-EndProtocol-Client
+          in: header
+          required: true
+          description: 客户端上传标识，仅 EndProtocol 桌面/客户端应用可上传
+          schema:
+            type: string
+            enum: [endprotocol]
+            example: endprotocol
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UploadPayload"
+      responses:
+        "200":
+          description: 上传成功
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UploadResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    delete:
+      tags: [Data]
+      operationId: revokeData
+      summary: 撤回同意并删除云端数据
+      description: 删除 R2 中该用户前缀、D1 角色索引/签到记录，并重置同意与计数；账户与会话保留。
+      responses:
+        "200":
+          description: 已撤回并删除云端数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RevokeDataResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /overview:
+    get:
+      tags: [Overview]
+      operationId: getOverview
+      summary: 获取 Dashboard 总览
+      description: 返回角色统计、计划时间、今日 08:00/16:00 任务、最近任务与运行中任务。
+      responses:
+        "200":
+          description: 总览数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/OverviewResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /roles:
+    get:
+      tags: [Roles]
+      operationId: listRoles
+      summary: 查询角色索引
+      description: 支持游戏、最近状态、云端签到开关、关键字搜索与 limit/offset 分页。
+      parameters:
+        - name: game
+          in: query
+          required: false
+          description: 按游戏筛选
+          schema:
+            type: string
+            enum: [endfield, arknights]
+          example: endfield
+        - name: status
+          in: query
+          required: false
+          description: 按最近签到状态筛选；never 表示从未签到
+          schema:
+            type: string
+            enum: [success, already_signed, failed, never]
+          example: failed
+        - name: cloudSign
+          in: query
+          required: false
+          description: 按云端签到开关筛选
+          schema:
+            type: string
+            enum: ["true", "false"]
+          example: "true"
+        - name: search
+          in: query
+          required: false
+          description: 按角色 ID、昵称、服务器或账号 ID 模糊搜索（≤ 100 字符）
+          schema:
+            type: string
+            maxLength: 100
+          example: "1001"
+        - name: limit
+          in: query
+          required: false
+          description: 每页数量
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+          example: 50
+        - name: offset
+          in: query
+          required: false
+          description: 偏移量
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          example: 0
+      responses:
+        "200":
+          description: 角色分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /roles/{roleKey}:
+    patch:
+      tags: [Roles]
+      operationId: updateRole
+      summary: 切换角色的云端签到开关
+      description: |
+        推荐使用完整 roleKey（`game:roleId`，如 `endfield:1001`）。
+        只传 roleId 时仅在用户内唯一匹配时生效，否则返回 409 AMBIGUOUS_ROLE。
+        `cloudSign` 只影响 08:00 / 16:00 定时任务，不影响手动一键签到。
+      parameters:
+        - name: roleKey
+          in: path
+          required: true
+          description: 角色标识 `game:roleId`，或唯一的 `roleId`
+          schema:
+            type: string
+          example: "endfield:1001"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RolePatchRequest"
+      responses:
+        "200":
+          description: 更新后的角色
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RoleResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /checkins:
+    get:
+      tags: [Check-ins]
+      operationId: listCheckins
+      summary: 查询签到任务历史
+      description: 支持类型、状态与 limit/offset 分页，按开始时间倒序。
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: 任务类型
+          schema:
+            type: string
+            enum: [manual, schedule, retry]
+          example: schedule
+        - name: status
+          in: query
+          required: false
+          description: 任务状态
+          schema:
+            type: string
+            enum: [running, completed, failed, skipped]
+          example: completed
+        - name: limit
+          in: query
+          required: false
+          description: 每页数量
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+          example: 20
+        - name: offset
+          in: query
+          required: false
+          description: 偏移量
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+          example: 0
+      responses:
+        "200":
+          description: 任务分页列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckinListResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    post:
+      tags: [Check-ins]
+      operationId: createCheckin
+      summary: 创建手动一键签到任务
+      description: |
+        省略请求体或传 `{}` 表示签到当前用户的全部角色；传 `roleKeys` 时只签到指定角色。
+        任务异步执行，返回 202 与 `Location: /api/v1/checkins/{runId}`，需轮询详情。
+        已有运行中任务时返回 409 RUN_IN_PROGRESS。请求体上限 64 KB。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckinCreateRequest"
+      responses:
+        "202":
+          description: 任务已创建并开始异步执行
+          headers:
+            Location:
+              description: 新任务详情路径
+              schema:
+                type: string
+              example: /api/v1/checkins/run_97bdbd5e64ae4e7a865d7f4934243122
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunCreatedResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /checkins/{runId}:
+    get:
+      tags: [Check-ins]
+      operationId: getCheckin
+      summary: 查询签到任务详情
+      description: 返回任务摘要与逐角色结果（含上游 code、消息、耗时、凭证刷新标记与响应摘要）。
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          description: 签到任务 ID
+          schema:
+            type: string
+          example: run_97bdbd5e64ae4e7a865d7f4934243122
+      responses:
+        "200":
+          description: 任务详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunDetailResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: opaque session token
+      description: 注册或登录返回的 Bearer Token，有效期 30 天；服务端仅保存其 SHA-256。
+
+  responses:
+    BadRequest:
+      description: 请求参数或请求体校验失败（VALIDATION_ERROR / INVALID_JSON / CONSENT_REQUIRED / CONSENT_VERSION_MISMATCH / TURNSTILE_REQUIRED）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: 请求参数校验失败
+            code: VALIDATION_ERROR
+            details:
+              - field: accounts[0].roles[0].serverId
+                message: 该字段不能为空
+    Unauthorized:
+      description: 缺少/无效认证（UNAUTHORIZED / SESSION_INVALID / INVALID_CREDENTIALS / INVALID_PASSWORD）；公开端点当前不返回
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "缺少 Authorization: Bearer <token> 认证头"
+            code: UNAUTHORIZED
+    Forbidden:
+      description: 人机验证失败（TURNSTILE_FAILED）或网页端尝试上传（CLIENT_UPLOAD_REQUIRED）；当前资源均按登录用户隔离，不会返回权限类 FORBIDDEN
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: 人机验证未通过，请重试
+            code: TURNSTILE_FAILED
+    NotFound:
+      description: 资源不存在（NOT_FOUND / ROLE_NOT_FOUND / RUN_NOT_FOUND）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: 签到记录不存在
+            code: RUN_NOT_FOUND
+    Conflict:
+      description: 资源冲突（EMAIL_TAKEN / CONSENT_REQUIRED / DATA_NOT_UPLOADED / NO_ROLES / RUN_IN_PROGRESS / AMBIGUOUS_ROLE）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: 已有签到任务正在执行，请稍后再试
+            code: RUN_IN_PROGRESS
+            details:
+              - field: runId
+                message: run_97bdbd5e64ae4e7a865d7f4934243122
+    PayloadTooLarge:
+      description: 请求体超过大小限制（PAYLOAD_TOO_LARGE）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: Request body is too large
+            code: PAYLOAD_TOO_LARGE
+    TooManyRequests:
+      description: 预留限流错误（RATE_LIMITED）；当前未启用限流
+      headers:
+        Retry-After:
+          description: 建议等待秒数
+          schema:
+            type: integer
+            minimum: 1
+          example: 60
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: Too many requests
+            code: RATE_LIMITED
+    InternalServerError:
+      description: 服务端错误（INTERNAL_ERROR / DATA_CORRUPTED）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: Internal server error
+            code: INTERNAL_ERROR
+    ServiceUnavailable:
+      description: Turnstile 验证服务暂不可用（TURNSTILE_UNAVAILABLE）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: 人机验证服务暂不可用，请稍后重试
+            code: TURNSTILE_UNAVAILABLE
+
+  schemas:
+    ErrorDetail:
+      type: object
+      required: [message]
+      properties:
+        field:
+          type: string
+          description: 出错字段路径（可选）
+          example: accounts[0].roles[0].serverId
+        message:
+          type: string
+          description: 字段错误说明
+          example: 该字段不能为空
+
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          description: 人类可读错误信息
+          example: 请求参数校验失败
+        code:
+          type: string
+          description: 机器可读错误码
+          example: VALIDATION_ERROR
+        details:
+          type: array
+          description: 可选的字段级错误明细
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+
+    OkResponse:
+      type: object
+      required: [ok]
+      properties:
+        ok:
+          type: boolean
+          example: true
+
+    PublicUser:
+      type: object
+      required:
+        - id
+        - email
+        - displayName
+        - cloudEnabled
+        - consentGranted
+        - consentVersion
+        - consentGrantedAt
+        - consentRevokedAt
+        - dataUploadedAt
+        - dataRevision
+        - accountCount
+        - roleCount
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          example: usr_13345cf2-8308-4e8e-b28c-4bb2d19b50c2
+        email:
+          type: string
+          format: email
+          example: user@example.com
+        displayName:
+          type: string
+          nullable: true
+          example: 指挥官
+        cloudEnabled:
+          type: boolean
+          description: 是否参与每日 08:00 自动签到
+          example: true
+        consentGranted:
+          type: boolean
+          example: true
+        consentVersion:
+          type: string
+          nullable: true
+          example: "2026-12-27"
+        consentGrantedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-27T14:20:36.791Z"
+        consentRevokedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        dataUploadedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-27T14:20:36.791Z"
+        dataRevision:
+          type: integer
+          minimum: 0
+          example: 1
+        accountCount:
+          type: integer
+          minimum: 0
+          example: 1
+        roleCount:
+          type: integer
+          minimum: 0
+          example: 2
+        createdAt:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:36.747Z"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:36.791Z"
+
+    RegisterRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          description: 登录邮箱，注册时转为小写
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          description: 账户密码
+          example: strong-password
+        displayName:
+          type: string
+          nullable: true
+          maxLength: 40
+          description: 可选显示名称
+          example: 指挥官
+        turnstileToken:
+          type: string
+          description: Turnstile 人机验证令牌（action=register）。当 `/health` 返回 `turnstile.enabled=true` 时必填
+          example: "0.xxxxx-turnstile-token"
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          description: 登录邮箱
+          example: user@example.com
+        password:
+          type: string
+          format: password
+          description: 账户密码
+          example: strong-password
+        turnstileToken:
+          type: string
+          description: Turnstile 人机验证令牌（action=login）。当 `/health` 返回 `turnstile.enabled=true` 时必填
+          example: "0.xxxxx-turnstile-token"
+
+    SessionResponse:
+      type: object
+      required: [token, tokenType, expiresAt, user]
+      properties:
+        token:
+          type: string
+          description: Bearer Token
+          example: NID6J8bsdkF930WTSFL_DsZGsCAqW9Hl11W8gWfgyBk
+        tokenType:
+          type: string
+          example: Bearer
+        expiresAt:
+          type: string
+          format: date-time
+          example: "2027-01-26T14:20:36.791Z"
+        user:
+          $ref: "#/components/schemas/PublicUser"
+
+    MeResponse:
+      type: object
+      required: [user, requiredConsentVersion, serverTime]
+      properties:
+        user:
+          $ref: "#/components/schemas/PublicUser"
+        requiredConsentVersion:
+          type: string
+          example: "2026-12-27"
+        serverTime:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:36.827Z"
+
+    UpdateMeRequest:
+      type: object
+      minProperties: 1
+      properties:
+        displayName:
+          type: string
+          nullable: true
+          maxLength: 40
+          description: 显示名称；null 或空白字符串表示清空
+          example: 指挥官
+        cloudEnabled:
+          type: boolean
+          description: 是否参与每日自动签到
+          example: true
+
+    UserResponse:
+      type: object
+      required: [user]
+      properties:
+        user:
+          $ref: "#/components/schemas/PublicUser"
+
+    DeleteMeRequest:
+      type: object
+      required: [password]
+      properties:
+        password:
+          type: string
+          format: password
+          description: 当前账户密码
+          example: strong-password
+
+    ChangePasswordRequest:
+      type: object
+      required: [currentPassword, newPassword]
+      properties:
+        currentPassword:
+          type: string
+          format: password
+          description: 当前密码
+          example: strong-password
+        newPassword:
+          type: string
+          format: password
+          minLength: 8
+          maxLength: 128
+          description: 新密码，不能与当前密码相同
+          example: new-strong-password
+
+    ScheduleInfo:
+      type: object
+      required: [timezone, primaryClock, retryClock, primaryCron, retryCron]
+      properties:
+        timezone:
+          type: string
+          example: Asia/Shanghai
+        primaryClock:
+          type: string
+          example: "08:00"
+        retryClock:
+          type: string
+          example: "16:00"
+        primaryCron:
+          type: string
+          example: "0 0 * * *"
+        retryCron:
+          type: string
+          example: "0 8 * * *"
+
+    TurnstilePublicConfig:
+      type: object
+      required: [enabled, siteKey]
+      properties:
+        enabled:
+          type: boolean
+          description: 服务端是否启用 Turnstile 校验（依赖 Secret `TURNSTILE_SECRET_KEY`）
+          example: true
+        siteKey:
+          type: string
+          description: Turnstile 公开 siteKey；未启用时为空字符串
+          example: "0x4AAAAAAExampleSiteKey"
+
+    UploadModeInfo:
+      type: object
+      required: [clientOnly, header, value]
+      properties:
+        clientOnly:
+          type: boolean
+          description: 是否仅允许客户端上传（始终为 true）
+          example: true
+        header:
+          type: string
+          description: 客户端必须携带的请求头名称
+          example: X-EndProtocol-Client
+        value:
+          type: string
+          description: 请求头必须匹配的值（大小写不敏感）
+          example: endprotocol
+
+    HealthResponse:
+      type: object
+      required: [status, service, version, time, consentVersion, schedule, turnstile, upload]
+      properties:
+        status:
+          type: string
+          example: ok
+        service:
+          type: string
+          example: endprotocol-cloud
+        version:
+          type: string
+          example: 1.0.0
+        time:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:23:32.685Z"
+        consentVersion:
+          type: string
+          example: "2026-12-27"
+        schedule:
+          $ref: "#/components/schemas/ScheduleInfo"
+        turnstile:
+          $ref: "#/components/schemas/TurnstilePublicConfig"
+        upload:
+          $ref: "#/components/schemas/UploadModeInfo"
+
+    ConsentInfo:
+      type: object
+      required: [requiredVersion, granted, version, grantedAt, revokedAt]
+      properties:
+        requiredVersion:
+          type: string
+          example: "2026-12-27"
+        granted:
+          type: boolean
+          example: true
+        version:
+          type: string
+          nullable: true
+          example: "2026-12-27"
+        grantedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-27T14:20:36.791Z"
+        revokedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+
+    DataAccountSummary:
+      type: object
+      required: [userId, nickname, roleCount, games, credentialStatus]
+      properties:
+        userId:
+          type: string
+          example: local-account-id
+        nickname:
+          type: string
+          example: 主账号
+        roleCount:
+          type: integer
+          minimum: 0
+          example: 2
+        games:
+          type: object
+          required: [endfield, arknights]
+          properties:
+            endfield:
+              type: integer
+              minimum: 0
+              example: 1
+            arknights:
+              type: integer
+              minimum: 0
+              example: 1
+        credentialStatus:
+          type: string
+          enum: [ready, refreshable, missing]
+          description: ready=有 cred+token；refreshable=可用 hytoken 刷新；missing=凭据缺失
+          example: ready
+
+    DataResponse:
+      type: object
+      required: [uploaded, uploadedAt, revision, accountCount, roleCount, consent, accounts]
+      properties:
+        uploaded:
+          type: boolean
+          example: true
+        uploadedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-27T14:20:36.791Z"
+        revision:
+          type: integer
+          minimum: 0
+          example: 1
+        accountCount:
+          type: integer
+          minimum: 0
+          example: 1
+        roleCount:
+          type: integer
+          minimum: 0
+          example: 2
+        consent:
+          $ref: "#/components/schemas/ConsentInfo"
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/DataAccountSummary"
+
+    UploadedRolePayload:
+      type: object
+      required: [roleId, game]
+      properties:
+        roleId:
+          type: string
+          maxLength: 128
+          description: 游戏内角色 ID；与 game 组成全局唯一 roleKey
+          example: "1001"
+        game:
+          type: string
+          enum: [endfield, arknights]
+          example: endfield
+        serverId:
+          type: string
+          maxLength: 64
+          description: 终末地必填
+          example: "1"
+        bindingUid:
+          type: string
+          maxLength: 128
+          description: 明日方舟必填（森空岛绑定 UID）
+          example: "300000001"
+        nickname:
+          type: string
+          maxLength: 80
+          example: 管理员
+        level:
+          type: number
+          minimum: 0
+          maximum: 9999
+          description: 角色等级，服务端截断为整数
+          example: 60
+        cloudSign:
+          type: boolean
+          description: 是否参与云端定时签到；缺省时由 autoSignRoleIds 决定，再缺省为 true
+          example: true
+
+    UploadedAccountPayload:
+      type: object
+      required: [userId]
+      properties:
+        userId:
+          type: string
+          minLength: 1
+          maxLength: 128
+          description: 本地账号唯一标识
+          example: local-account-id
+        nickname:
+          type: string
+          maxLength: 80
+          example: 主账号
+        cred:
+          type: string
+          maxLength: 8192
+          description: 森空岛 cred（与 token 配对，或与 hytoken 二选一）
+          example: "<SKLAND_CRED>"
+        token:
+          type: string
+          maxLength: 8192
+          description: 森空岛 token
+          example: "<SKLAND_TOKEN>"
+        hytoken:
+          type: string
+          maxLength: 8192
+          description: 用于自动刷新 cred/token 的鹰角 hytoken
+          example: "<HYTOKEN>"
+        roles:
+          type: array
+          maxItems: 200
+          items:
+            $ref: "#/components/schemas/UploadedRolePayload"
+
+    UploadPayload:
+      type: object
+      required: [consent, consentVersion, accounts]
+      properties:
+        consent:
+          type: boolean
+          description: 必须为 true
+          example: true
+        consentVersion:
+          type: string
+          description: 必须等于当前 requiredConsentVersion
+          example: "2026-12-27"
+        autoSignRoleIds:
+          type: array
+          maxItems: 1000
+          description: 默认参与云端定时签到的 roleId 集合（角色未显式提供 cloudSign 时生效）
+          items:
+            type: string
+          example: ["1001"]
+        source:
+          type: object
+          description: 数据来源信息
+          properties:
+            app:
+              type: string
+              maxLength: 60
+              example: EndProtocol
+            appVersion:
+              type: string
+              maxLength: 60
+              example: 0.1.7
+            exportedAt:
+              type: string
+              maxLength: 64
+              example: "2026-12-27T14:00:00Z"
+        accounts:
+          type: array
+          minItems: 1
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/UploadedAccountPayload"
+
+    UploadResponse:
+      type: object
+      required: [uploaded, uploadedAt, revision, accountCount, roleCount, consent, user]
+      properties:
+        uploaded:
+          type: boolean
+          example: true
+        uploadedAt:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:36.791Z"
+        revision:
+          type: integer
+          example: 1
+        accountCount:
+          type: integer
+          example: 1
+        roleCount:
+          type: integer
+          example: 2
+        consent:
+          $ref: "#/components/schemas/ConsentInfo"
+        user:
+          $ref: "#/components/schemas/PublicUser"
+
+    RevokeDataResponse:
+      type: object
+      required: [revoked, user]
+      properties:
+        revoked:
+          type: boolean
+          example: true
+        user:
+          $ref: "#/components/schemas/PublicUser"
+
+    RoleStats:
+      type: object
+      required:
+        - total
+        - cloudSignEnabled
+        - success
+        - alreadySigned
+        - failed
+        - neverChecked
+        - pendingToday
+      properties:
+        total:
+          type: integer
+          example: 2
+        cloudSignEnabled:
+          type: integer
+          example: 1
+        success:
+          type: integer
+          example: 0
+        alreadySigned:
+          type: integer
+          example: 0
+        failed:
+          type: integer
+          example: 2
+        neverChecked:
+          type: integer
+          example: 0
+        pendingToday:
+          type: integer
+          description: 已开启云端签到且今天（UTC+8）尚未检查的角色数
+          example: 1
+
+    OverviewResponse:
+      type: object
+      required: [user, requiredConsentVersion, serverTime, schedule, roles, today, latestRun, activeRun]
+      properties:
+        user:
+          $ref: "#/components/schemas/PublicUser"
+        requiredConsentVersion:
+          type: string
+          example: "2026-12-27"
+        serverTime:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:37.000Z"
+        schedule:
+          allOf:
+            - $ref: "#/components/schemas/ScheduleInfo"
+            - type: object
+              required: [nextPrimaryAt, nextRetryAt]
+              properties:
+                nextPrimaryAt:
+                  type: string
+                  format: date-time
+                  example: "2026-12-27T00:00:00.000Z"
+                nextRetryAt:
+                  type: string
+                  format: date-time
+                  example: "2026-12-27T08:00:00.000Z"
+        roles:
+          allOf:
+            - $ref: "#/components/schemas/RoleStats"
+            - type: object
+              required: [byGame]
+              properties:
+                byGame:
+                  type: object
+                  required: [endfield, arknights]
+                  properties:
+                    endfield:
+                      $ref: "#/components/schemas/RoleStats"
+                    arknights:
+                      $ref: "#/components/schemas/RoleStats"
+        today:
+          type: object
+          required: [date, primaryRun, retryRun]
+          properties:
+            date:
+              type: string
+              description: UTC+8 当天日期
+              example: "2026-12-27"
+            primaryRun:
+              type: object
+              nullable: true
+              allOf:
+                - $ref: "#/components/schemas/RunSummary"
+            retryRun:
+              type: object
+              nullable: true
+              allOf:
+                - $ref: "#/components/schemas/RunSummary"
+        latestRun:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RunSummary"
+        activeRun:
+          type: object
+          nullable: true
+          allOf:
+            - $ref: "#/components/schemas/RunSummary"
+
+    RunSummary:
+      type: object
+      required:
+        - id
+        - kind
+        - runDate
+        - status
+        - trigger
+        - total
+        - succeeded
+        - alreadySigned
+        - failed
+        - startedAt
+        - finishedAt
+        - durationMs
+        - error
+      properties:
+        id:
+          type: string
+          example: run_97bdbd5e64ae4e7a865d7f4934243122
+        kind:
+          type: string
+          enum: [manual, schedule, retry]
+          example: schedule
+        runDate:
+          type: string
+          description: UTC+8 业务日期
+          example: "2026-12-27"
+        status:
+          type: string
+          enum: [running, completed, failed, skipped]
+          example: completed
+        trigger:
+          type: string
+          nullable: true
+          example: cron:08:00
+        total:
+          type: integer
+          minimum: 0
+          example: 2
+        succeeded:
+          type: integer
+          minimum: 0
+          example: 0
+        alreadySigned:
+          type: integer
+          minimum: 0
+          example: 0
+        failed:
+          type: integer
+          minimum: 0
+          example: 2
+        startedAt:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:40.925Z"
+        finishedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-27T14:20:41.269Z"
+        durationMs:
+          type: integer
+          nullable: true
+          minimum: 0
+          example: 344
+        error:
+          type: string
+          nullable: true
+          example: null
+
+    RunItem:
+      type: object
+      required:
+        - roleKey
+        - roleId
+        - game
+        - accountUserId
+        - nickname
+        - status
+        - code
+        - message
+        - durationMs
+        - finishedAt
+        - credentialRefreshed
+        - response
+      properties:
+        roleKey:
+          type: string
+          example: "endfield:1001"
+        roleId:
+          type: string
+          example: "1001"
+        game:
+          type: string
+          enum: [endfield, arknights]
+          example: endfield
+        accountUserId:
+          type: string
+          example: local-account-id
+        nickname:
+          type: string
+          nullable: true
+          example: 管理员
+        status:
+          type: string
+          enum: [success, already_signed, failed]
+          example: failed
+        code:
+          type: integer
+          nullable: true
+          example: 10002
+        message:
+          type: string
+          nullable: true
+          example: "API error: code=10002, message=用户未登录"
+        durationMs:
+          type: integer
+          nullable: true
+          minimum: 0
+          example: 43
+        finishedAt:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:41.266Z"
+        credentialRefreshed:
+          type: boolean
+          description: 本次调用是否通过 hytoken 刷新过 cred/token
+          example: false
+        response:
+          type: object
+          nullable: true
+          additionalProperties: true
+          description: 上游 data 摘要；序列化超过 16,000 字符时为 {truncated:true,size:n}
+          example: null
+
+    RunDetailResponse:
+      type: object
+      required: [run, items]
+      properties:
+        run:
+          $ref: "#/components/schemas/RunSummary"
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunItem"
+
+    RunCreatedResponse:
+      type: object
+      required: [run]
+      properties:
+        run:
+          $ref: "#/components/schemas/RunSummary"
+
+    RoleView:
+      type: object
+      required:
+        - key
+        - roleId
+        - game
+        - serverId
+        - nickname
+        - level
+        - accountUserId
+        - cloudSign
+        - lastStatus
+        - lastRunId
+        - lastRunDate
+        - lastCheckedAt
+        - lastCode
+        - lastError
+        - updatedAt
+      properties:
+        key:
+          type: string
+          example: "endfield:1001"
+        roleId:
+          type: string
+          example: "1001"
+        game:
+          type: string
+          enum: [endfield, arknights]
+          example: endfield
+        serverId:
+          type: string
+          example: "1"
+        nickname:
+          type: string
+          nullable: true
+          example: 管理员
+        level:
+          type: integer
+          nullable: true
+          example: 60
+        accountUserId:
+          type: string
+          example: local-account-id
+        cloudSign:
+          type: boolean
+          example: true
+        lastStatus:
+          type: string
+          nullable: true
+          enum: [success, already_signed, failed]
+          example: failed
+        lastRunId:
+          type: string
+          nullable: true
+          example: run_97bdbd5e64ae4e7a865d7f4934243122
+        lastRunDate:
+          type: string
+          nullable: true
+          example: "2026-12-27"
+        lastCheckedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-27T14:20:41.266Z"
+        lastCode:
+          type: integer
+          nullable: true
+          example: 10002
+        lastError:
+          type: string
+          nullable: true
+          example: "API error: code=10002, message=用户未登录"
+        updatedAt:
+          type: string
+          format: date-time
+          example: "2026-12-27T14:20:41.266Z"
+
+    RolePatchRequest:
+      type: object
+      required: [cloudSign]
+      properties:
+        cloudSign:
+          type: boolean
+          description: 是否参与云端定时签到
+          example: true
+
+    RoleResponse:
+      type: object
+      required: [role]
+      properties:
+        role:
+          $ref: "#/components/schemas/RoleView"
+
+    CheckinCreateRequest:
+      type: object
+      properties:
+        roleKeys:
+          type: array
+          minItems: 1
+          maxItems: 200
+          description: 指定要签到的角色 key（game:roleId）；省略则签到全部角色
+          items:
+            type: string
+          example: ["endfield:1001", "arknights:2002"]
+
+    PaginationMeta:
+      type: object
+      required: [total, limit, offset]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+          example: 2
+        limit:
+          type: integer
+          minimum: 1
+          example: 50
+        offset:
+          type: integer
+          minimum: 0
+          example: 0
+
+    RoleListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleView"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"
+
+    CheckinListResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunSummary"
+        meta:
+          $ref: "#/components/schemas/PaginationMeta"

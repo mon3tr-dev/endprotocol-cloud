@@ -1,0 +1,13 @@
+node_modules/
+.wrangler/
+dist/
+dashboard/node_modules/
+dashboard/dist/
+.dev.vars*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+wrangler.jsonc
+*.log
+.DS_Store
