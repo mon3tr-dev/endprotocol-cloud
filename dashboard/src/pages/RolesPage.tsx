@@ -2,7 +2,6 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
-import CircularProgress from "@mui/material/CircularProgress";
 import InputAdornment from "@mui/material/InputAdornment";
 import LinearProgress from "@mui/material/LinearProgress";
 import MenuItem from "@mui/material/MenuItem";
@@ -20,14 +19,12 @@ import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import BoltRoundedIcon from "@mui/icons-material/BoltRounded";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
-import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState, ErrorAlert, LastUpdated, LoadingBlock } from "../components/StateViews";
 import { StatusChip } from "../components/StatusChip";
 import { formatDateTime, gameLabels } from "../format";
@@ -65,8 +62,6 @@ export function RolesPage() {
   const [error, setError] = useState<unknown>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [toggling, setToggling] = useState<Set<string>>(new Set());
-  const [signingKey, setSigningKey] = useState<string | null>(null);
-  const [pendingSign, setPendingSign] = useState<RoleView | null>(null);
   const [snack, setSnack] = useState<SnackState>({ open: false, message: "", severity: "info" });
   const searchRef = useRef<HTMLInputElement>(null);
 
@@ -162,22 +157,6 @@ export function RolesPage() {
     }
   };
 
-  const confirmSign = async () => {
-    if (!pendingSign) return;
-    const target = pendingSign;
-    setSigningKey(target.key);
-    try {
-      const result = await api.createCheckin([target.key]);
-      setPendingSign(null);
-      notify(`已为 ${roleDisplayName(target)} 创建签到任务`, "success");
-      navigate(`/runs?open=${result.run.id}`);
-    } catch (err) {
-      setPendingSign(null);
-      notify(formatApiError(err), "error");
-    } finally {
-      setSigningKey(null);
-    }
-  };
 
   const rangeLabel = useMemo(() => {
     if (!data || data.meta.total === 0) return "共 0 个角色";
@@ -200,7 +179,7 @@ export function RolesPage() {
           </Typography>
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography variant="body2" color="text.secondary">
-              按角色控制云端定时签到，查看最近签到结果并单独触发签到
+              按角色控制云端定时签到并查看最近结果
             </Typography>
             <LastUpdated at={updatedAt} />
           </Stack>
@@ -372,7 +351,6 @@ export function RolesPage() {
                       <TableCell>最近状态</TableCell>
                       <TableCell>最近签到时间</TableCell>
                       <TableCell>错误信息</TableCell>
-                      <TableCell align="right">操作</TableCell>
                     </TableRow>
                   </TableHead>
                   <TableBody>
@@ -448,33 +426,6 @@ export function RolesPage() {
                               </Typography>
                             )}
                           </TableCell>
-                          <TableCell align="right">
-                            <Tooltip
-                              title={
-                                canSign
-                                  ? `立即为 ${roleDisplayName(row)} 执行签到`
-                                  : "请先在 EndProtocol 客户端上传云端数据并同意托管"
-                              }
-                            >
-                              <span>
-                                <Button
-                                  size="small"
-                                  variant="outlined"
-                                  startIcon={
-                                    signingKey === row.key ? (
-                                      <CircularProgress size={13} color="inherit" />
-                                    ) : (
-                                      <BoltRoundedIcon fontSize="small" />
-                                    )
-                                  }
-                                  disabled={!canSign || signingKey !== null}
-                                  onClick={() => setPendingSign(row)}
-                                >
-                                  签到
-                                </Button>
-                              </span>
-                            </Tooltip>
-                          </TableCell>
                         </TableRow>
                       );
                     })}
@@ -502,19 +453,6 @@ export function RolesPage() {
         )}
       </Paper>
 
-      <ConfirmDialog
-        open={pendingSign !== null}
-        title="仅签到该角色？"
-        description={
-          pendingSign
-            ? `将立即为 ${roleDisplayName(pendingSign)}（${gameLabels[pendingSign.game]} · 账号 ${pendingSign.accountUserId}）创建签到任务，无论其是否启用定时签到。`
-            : ""
-        }
-        confirmLabel="开始签到"
-        loading={signingKey !== null}
-        onConfirm={() => void confirmSign()}
-        onClose={() => setPendingSign(null)}
-      />
 
       <Snackbar
         open={snack.open}

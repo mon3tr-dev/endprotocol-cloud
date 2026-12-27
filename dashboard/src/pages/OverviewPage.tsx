@@ -2,7 +2,6 @@ import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Card from "@mui/material/Card";
-import CircularProgress from "@mui/material/CircularProgress";
 import Divider from "@mui/material/Divider";
 import FormControlLabel from "@mui/material/FormControlLabel";
 import LinearProgress from "@mui/material/LinearProgress";
@@ -18,14 +17,12 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
-import BoltRoundedIcon from "@mui/icons-material/BoltRounded";
 import CloudUploadRoundedIcon from "@mui/icons-material/CloudUploadRounded";
 import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
-import { ConfirmDialog } from "../components/ConfirmDialog";
 import { EmptyState, ErrorAlert, LastUpdated, LoadingBlock } from "../components/StateViews";
 import { StatusChip } from "../components/StatusChip";
 import { formatDateTime, gameLabels, kindLabels } from "../format";
@@ -77,8 +74,6 @@ export function OverviewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const [manualBusy, setManualBusy] = useState(false);
   const [toggleBusy, setToggleBusy] = useState(false);
   const [activeDetail, setActiveDetail] = useState<RunDetailResponse | null>(null);
   const [snack, setSnack] = useState<SnackState>({
@@ -147,32 +142,6 @@ export function OverviewPage() {
   }, [activeRunId, setUser]);
 
   const hasData = Boolean(user?.consentGranted && user?.dataUploadedAt);
-  const canManualCheckin = Boolean(hasData && overview && overview.roles.total > 0 && !activeRunId);
-
-  const manualDisabledReason = useMemo(() => {
-    if (!hasData) return "请先在 EndProtocol 客户端上传数据并同意托管";
-    if (!overview) return "正在加载数据";
-    if (overview.roles.total === 0) return "云端没有可签到的角色";
-    if (activeRunId) return "已有签到任务正在执行，请等待完成";
-    return "";
-  }, [hasData, overview, activeRunId]);
-
-  const handleManualCheckin = async () => {
-    setManualBusy(true);
-    try {
-      const result = await api.createCheckin();
-      setConfirmOpen(false);
-      notify(`已创建手动签到任务，共 ${result.run.total} 个角色`, "success");
-      await load(false);
-    } catch (err) {
-      setConfirmOpen(false);
-      notify(formatApiError(err), "error");
-      await load(false);
-    } finally {
-      setManualBusy(false);
-    }
-  };
-
   const handleCloudToggle = async (cloudEnabled: boolean) => {
     setToggleBusy(true);
     try {
@@ -186,17 +155,6 @@ export function OverviewPage() {
       setToggleBusy(false);
     }
   };
-
-  useEffect(() => {
-    const handler = (event: KeyboardEvent) => {
-      if (event.ctrlKey && event.key === "Enter" && canManualCheckin && !confirmOpen) {
-        event.preventDefault();
-        setConfirmOpen(true);
-      }
-    };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  }, [canManualCheckin, confirmOpen]);
 
   const progress = useMemo(() => {
     if (!overview?.activeRun) return null;
@@ -225,7 +183,7 @@ export function OverviewPage() {
           </Typography>
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography variant="body2" color="text.secondary">
-              今日签到状态、定时任务与一键手动签到
+              今日签到状态与定时任务
             </Typography>
             <LastUpdated at={updatedAt} />
           </Stack>
@@ -242,21 +200,6 @@ export function OverviewPage() {
                 disabled={loading}
               >
                 刷新
-              </Button>
-            </span>
-          </Tooltip>
-          <Tooltip title={manualDisabledReason || "立即为全部角色执行签到（Ctrl + Enter）"}>
-            <span>
-              <Button
-                variant="contained"
-                size="small"
-                startIcon={
-                  manualBusy ? <CircularProgress size={15} color="inherit" /> : <BoltRoundedIcon />
-                }
-                disabled={!canManualCheckin || manualBusy}
-                onClick={() => setConfirmOpen(true)}
-              >
-                一键签到全部角色
               </Button>
             </span>
           </Tooltip>
@@ -376,7 +319,7 @@ export function OverviewPage() {
           <EmptyState
             icon={<CloudUploadRoundedIcon sx={{ fontSize: 42 }} />}
             title="尚未上传云端数据"
-            description="请在 EndProtocol 客户端中登录云服务、同意托管并上传账号数据；上传完成后即可在这里一键签到全部角色，并开启每日 08:00 定时签到。"
+            description="请在 EndProtocol 客户端中登录云服务、同意托管并上传账号数据；上传后可在此查看每日 08:00 定时签到。"
             action={
               <Button variant="contained" startIcon={<CloudUploadRoundedIcon />} onClick={() => navigate("/data")}>
                 查看托管状态
@@ -462,7 +405,7 @@ export function OverviewPage() {
             <Box sx={{ p: 2 }}>
               {!overview.user.cloudEnabled && hasData ? (
                 <Alert severity="info" sx={{ mb: 1.5 }}>
-                  定时自动签到当前已关闭，手动一键签到仍可使用。
+                  定时自动签到当前已关闭。
                 </Alert>
               ) : null}
               <Box
@@ -641,20 +584,6 @@ export function OverviewPage() {
         </Box>
       ) : null}
 
-      <ConfirmDialog
-        open={confirmOpen}
-        title="一键签到全部角色？"
-        description={
-          overview
-            ? `将立即为云端全部 ${overview.roles.total} 个角色创建手动签到任务（包含未开启定时签到的角色）。任务在后台执行，可在总览或签到记录中查看进度。`
-            : ""
-        }
-        confirmLabel="开始签到"
-        confirmColor="primary"
-        loading={manualBusy}
-        onConfirm={() => void handleManualCheckin()}
-        onClose={() => setConfirmOpen(false)}
-      />
 
       <Snackbar
         open={snack.open}

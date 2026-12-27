@@ -21,7 +21,7 @@ import {
   jsonResponse,
   preflightResponse,
 } from "./http";
-import { handleData } from "./profile";
+import { handleData, handleProfileSync } from "./profile";
 import { handleOverview, handleRoleUpdate, handleRoles } from "./roles";
 import { handleScheduled } from "./scheduled";
 import { turnstilePublicConfig } from "./turnstile";
@@ -105,6 +105,10 @@ async function routeApi(
 
   if (parts.length === 1 && parts[0] === "data") {
     return handleData(request, env);
+  }
+
+  if (parts.length === 2 && parts[0] === "data" && parts[1] === "profile") {
+    return handleProfileSync(request, env);
   }
 
   if (parts.length === 1 && parts[0] === "overview") {

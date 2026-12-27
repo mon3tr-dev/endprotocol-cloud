@@ -464,6 +464,33 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
   throw new ApiError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} is not allowed`);
 }
 
+
+export async function handleProfileSync(request: Request, env: Env): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  assertClientUploadAllowed(request);
+  const auth = await authenticate(request, env);
+  const user = auth.user;
+
+  let profile: CloudProfile | null = null;
+  try {
+    profile = await readProfile(env, user.id);
+  } catch (error) {
+    throw new ApiError(
+      500,
+      "DATA_CORRUPTED",
+      `云端数据文件无法解析: ${sanitizeMessage(error, 160)}`,
+    );
+  }
+
+  return jsonResponse({
+    uploaded: Boolean(profile && user.data_uploaded_at),
+    uploadedAt: user.data_uploaded_at,
+    revision: user.data_revision ?? 0,
+    accounts: profile?.accounts ?? [],
+    source: profile?.source ?? null,
+  });
+}
+
 export async function hasCloudData(env: Env, userId: string): Promise<boolean> {
   const object = await env.DATA.head(profileKey(userId));
   return Boolean(object);

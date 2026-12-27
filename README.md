@@ -11,8 +11,9 @@ EndProtocol 官方云签到服务：基于 Cloudflare Workers + D1 + R2 的可�
 - **账户体系**：邮箱注册/登录、30 天 Bearer 会话、显示名、修改密码、注销账户。
 - **Turnstile 人机验证**：注册/登录均可接入 Cloudflare Turnstile（`register` / `login` action）。
 - **同意与凭据托管**：用户显式同意后，由 EndProtocol 客户端上传本地账号与角色凭据；凭据文件存 R2，索引与状态存 D1。
-- **仅客户端上传**：`PUT /api/v1/data` 强制要求请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 仅提供只读视图与操作开关，不提供任何上传入口。
-- **云端签到**：UTC+8 每日 08:00 自动签到，16:00 仅对失败角色重试一次；支持一键签到全部或指定角色。
+- **仅客户端访问凭据**：`PUT /api/v1/data` 与 `GET /api/v1/data/profile` 强制要求请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 仅提供只读视图与操作开关，不提供上传入口或明文凭据。
+- **云端签到**：UTC+8 每日 08:00 自动签到，16:00 仅对失败角色重试一次；仅按定时计划执行，不支持手动触发签到。
+- **数据同步**：EndProtocol 客户端登录后自动比较本地与云端账号；存在差异时可选择覆盖云端或覆盖本地。
 - **总览与历史**：今日任务、最近运行、逐角色结果、签到历史与详情；可单独控制每个角色的云端签到开关。
 - **自托管**：没有绑定官方实例；部署到自己的 Cloudflare 账户后，可在 EndProtocol 客户端「云端签到」页将服务地址改为自己的域名。
 
@@ -44,11 +45,11 @@ wrangler.example.jsonc  脱敏后的 Wrangler 配置模板
 ## 快速使用托管实例
 
 1. 下载并启动 EndProtocol 客户端（v0.1.7 及以上版本包含云端签到页面）。
-2. 打开侧边栏 **云端签到**（`/cloud`），默认服务地址为 `https://cloud.msk-network.cn`。
+2. 打开侧边栏 **云端签到**（内置插件，路由 `/cloud`），默认服务地址为 `https://cloud.msk-network.cn`。
 3. 在客户端内完成 Turnstile 验证并注册/登录云账户。
 4. 阅读并勾选同意书，点击上传；只有客户端能上传数据。
-5. 在角色列表中开启需要云端签到的角色，或点击「一键签到全部角色」。
-6. 每日 UTC+8 08:00 自动签到，失败角色会在 16:00 自动重试。
+5. 登录后客户端会自动比较本地与云端数据；有差异时可选择覆盖云端或覆盖本地。
+6. 在角色列表中开启需要云端签到的角色。每日 UTC+8 08:00 自动签到，失败角色会在 16:00 自动重试。
 
 > 网页 Dashboard（<https://cloud.msk-network.cn>）用于查看总览、角色状态、签到历史与开关，不支持上传或修改本地凭据。
 
@@ -156,7 +157,7 @@ curl https://cloud.your-domain.com/api/v1/health
 1. 打开客户端 **云端签到** 页面。
 2. 在「服务地址」卡片输入 `https://cloud.your-domain.com`，点击保存。
 3. 点击「测试连接」确认状态为已连接；更换地址会清除原地址上的本地会话，需要重新登录。
-4. 后续注册、上传、一键签到与自动签到均使用你的服务。
+4. 后续注册、上传、数据同步与自动签到均使用你的服务。
 
 ## 本地开发
 
@@ -200,11 +201,12 @@ npm run build           # 构建 Dashboard + wrangler dry-run（不部署）
 | POST | `/api/v1/auth/login` | 登录（Turnstile `login`） |
 | GET | `/api/v1/me` | 当前用户与所需同意版本 |
 | GET | `/api/v1/data` | 云端数据摘要（不含凭据） |
+| GET | `/api/v1/data/profile` | 下载完整云端配置用于覆盖本地（仅客户端，需 `X-EndProtocol-Client` 头） |
 | PUT | `/api/v1/data` | 同意并上传数据（仅客户端，需 `X-EndProtocol-Client` 头） |
 | DELETE | `/api/v1/data` | 撤回同意并删除云端数据 |
 | GET | `/api/v1/overview` | 签到总览与今日任务 |
 | GET/PATCH | `/api/v1/roles`、`/api/v1/roles/{key}` | 角色列表与云端签到开关 |
-| POST | `/api/v1/checkins` | 创建签到任务（全部或指定角色） |
+| POST | `/api/v1/checkins` | 已禁用：手动签到返回 `405 MANUAL_CHECKIN_DISABLED` |
 | GET | `/api/v1/checkins`、`/api/v1/checkins/{runId}` | 签到历史与逐角色详情 |
 
 ## 许可

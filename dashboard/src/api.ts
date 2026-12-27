@@ -236,12 +236,6 @@ export const api = {
     return request<Paginated<RunSummary>>(`/checkins${suffix ? `?${suffix}` : ""}`);
   },
 
-  createCheckin(roleKeys?: string[]): Promise<{ run: RunSummary }> {
-    return request<{ run: RunSummary }>("/checkins", {
-      method: "POST",
-      body: roleKeys ? { roleKeys } : {},
-    });
-  },
 
   getCheckin(runId: string): Promise<RunDetailResponse> {
     return request<RunDetailResponse>(`/checkins/${encodeURIComponent(runId)}`);

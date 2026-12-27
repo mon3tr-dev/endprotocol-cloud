@@ -191,7 +191,7 @@ export function RunsPage() {
           </Typography>
           <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
             <Typography variant="body2" color="text.secondary">
-              手动签到、每日定时签到与失败重试的执行历史
+              每日定时签到与失败重试的执行历史
             </Typography>
             <LastUpdated at={updatedAt} />
           </Stack>
@@ -226,7 +226,6 @@ export function RunsPage() {
             sx={{ width: 140 }}
           >
             <MenuItem value="">全部</MenuItem>
-            <MenuItem value="manual">手动</MenuItem>
             <MenuItem value="schedule">定时</MenuItem>
             <MenuItem value="retry">失败重试</MenuItem>
           </TextField>
@@ -290,7 +289,7 @@ export function RunsPage() {
                 <EmptyState
                   icon={<HistoryRoundedIcon sx={{ fontSize: 40 }} />}
                   title="暂无签到记录"
-                  description="在总览页面点击“一键签到全部角色”，或等待每日 08:00 定时任务执行后，这里会显示每次签到的详细结果。"
+                  description="每日 08:00 主签到与 16:00 失败重试执行后，这里会显示详细结果。"
                   action={
                     <Button variant="contained" size="small" onClick={() => navigate("/")}>
                       前往总览

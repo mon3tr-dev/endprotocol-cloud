@@ -304,7 +304,7 @@ export function DataPage() {
               <li>在 EndProtocol 中打开「云端签到」，配置云服务地址（默认使用托管服务，自托管时可改为自己的 URL）。</li>
               <li>使用本网站注册的邮箱和密码登录，并完成 Cloudflare Turnstile 人机验证。</li>
               <li>勾选同意云端托管说明后点击「上传到云端」，客户端会从本地配置读取账号凭据与角色并加密传输。</li>
-              <li>上传成功后返回本网站，即可查看状态、调整角色定时签到开关、一键签到或查看历史记录。</li>
+              <li>上传成功后返回本网站，即可查看状态、调整角色签到开关或查看历史记录。</li>
             </Typography>
             <Accordion disableGutters variant="outlined" sx={{ mt: 1.5, "&:before": { display: "none" } }}>
               <AccordionSummary expandIcon={<ExpandMoreRoundedIcon />}>

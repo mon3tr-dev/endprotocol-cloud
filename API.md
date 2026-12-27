@@ -1,6 +1,6 @@
 # EndProtocol Cloud API 指南
 
-EndProtocol Cloud 是一个可自托管的 Cloudflare Worker：提供账户注册/登录（Turnstile 人机验证）、客户端专属数据上传、角色签到索引、定时云端签到（UTC+8 08:00，失败角色 16:00 重试）以及一个只读为主的 MUI 控制台。
+EndProtocol Cloud 是一个可自托管的 Cloudflare Worker：提供账户注册/登录（Turnstile 人机验证）、客户端专属数据上传与同步、角色签到索引、定时云端签到（UTC+8 08:00，失败角色 16:00 重试）以及一个只读为主的 MUI 控制台。手动签到已禁用，仅按定时计划执行。
 
 托管服务（自定义域）：<https://cloud.msk-network.cn>
 
@@ -29,7 +29,7 @@ R2 对象布局：
 
 | Key | 内容 |
 | --- | --- |
-| `users/{userId}/profile.json` | 最近一次上传的完整云端配置（含 `cred`/`token`/`hytoken`，仅服务端可读） |
+| `users/{userId}/profile.json` | 最近一次上传的完整云端配置（含 `cred`/`token`/`hytoken`；仅 EndProtocol 客户端可经 `GET /data/profile` 读取） |
 | `users/{userId}/runs/{runId}.json` | 单次签到任务的完整结果详情（`items` 含上游响应摘要） |
 | `system/did.json` | Skland 设备指纹 `dId` 缓存（全局共享） |
 
@@ -40,9 +40,9 @@ D1 表：
 | `users` | 账户、同意状态、上传修订号、账号/角色计数 |
 | `sessions` | Bearer Token 的 SHA-256 哈希，30 天过期 |
 | `role_index` | 每个角色的签到开关、最近一次签到状态/错误/日期，供 Dashboard 与定时任务查询 |
-| `runs` | 签到任务摘要（`manual` / `schedule` / `retry`），并带 `(user_id, run_date, kind)` 唯一约束 |
+| `runs` | 签到任务摘要（`schedule` / `retry`；`manual` 仅保留为历史记录），并带 `(user_id, run_date, kind)` 唯一约束 |
 | `run_items` | 任务内逐角色结果（状态、上游 code、消息、耗时） |
-| `audit_log` | 注册、登录、上传、开关角色、手动签到、定时任务跳过等审计事件 |
+| `audit_log` | 注册、登录、上传、同步读取、开关角色、定时任务跳过等审计事件 |
 
 > 凭据只写入 R2，不会出现在任何 API 响应或请求日志中。`GET /data` 只返回脱敏后的账号摘要与凭据可用状态。
 
@@ -55,15 +55,13 @@ D1 表：
 | 计划 | UTC+8 时间 | Cron (UTC) | `runs.kind` | `trigger` |
 | --- | --- | --- | --- | --- |
 | 每日主签到 | 08:00 | `0 0 * * *` | `schedule` | `cron:08:00` |
-| 失败重试 | 16:00 | `0 8 * * *` | `retry` | `cron:16:00` |
-| 手动一次性签到 | 任意时间 | - | `manual` | `manual` |
 
 计划规则：
 
 1. **主签到（08:00）**：遍历 `cloud_enabled = 1`、`consent_granted = 1` 且 `data_uploaded_at IS NOT NULL` 的账户，只签到 `role_index.cloud_sign = 1` 的角色。
 2. **失败重试（16:00）**：只签到 `cloud_sign = 1`、`last_status = 'failed'` 且 `last_run_date = 当天（UTC+8）` 的角色。
 3. 同一用户同一天同一 `kind`（`schedule` / `retry`）最多一条任务，唯一索引 `idx_runs_scheduled_unique` 保证重复触发不会重复执行。
-4. 同一用户同时只允许一个 `status = 'running'` 的任务。定时触发遇到运行中任务会跳过并记录审计；手动触发返回 `409 RUN_IN_PROGRESS`。
+4. 同一用户同时只允许一个 `status = 'running'` 的任务。定时触发遇到运行中任务会跳过并记录审计。
 5. 云端配置缺失或损坏时，定时任务会写入 `status = 'skipped'` 的任务并记录错误；没有可签到目标时不创建任务。
 6. 定时轮次内按用户并发度为 4 的池执行，单个用户内逐角色串行签到。
 7. 定时任务通过 `ctx.waitUntil` 异步执行，Worker 的 `scheduled` 处理器不会阻塞触发器。
@@ -79,7 +77,7 @@ D1 表：
 - 所有 JSON 响应带 `Cache-Control: no-store`。
 - 写操作必须带 `Content-Type: application/json`（GET/DELETE 可选）。
 - 响应头包含：`X-Request-Id`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；CORS 受 `ALLOWED_ORIGINS` 控制（逗号分隔的来源白名单，示例配置包含自定义域、Tauri 应用来源与本地开发地址）。
-- 客户端上传限制：`PUT /api/v1/data` 必须带请求头 `X-EndProtocol-Client: endprotocol`，否则返回 `403 CLIENT_UPLOAD_REQUIRED`；该头同时在 CORS 允许列表中。网站/浏览器控制台不提供上传入口。
+- 客户端限制：`PUT /api/v1/data` 与 `GET /api/v1/data/profile` 必须带请求头 `X-EndProtocol-Client: endprotocol`，否则返回 `403 CLIENT_UPLOAD_REQUIRED`；该头同时在 CORS 允许列表中。网站/浏览器控制台不提供上传入口或明文凭据。
 - 错误响应统一格式：
 
 ```json
@@ -130,12 +128,10 @@ Authorization: Bearer <token>
 | 404 | `RUN_NOT_FOUND` | 签到任务不存在或不属于当前用户 |
 | 405 | `METHOD_NOT_ALLOWED` | 路径存在但 HTTP 方法不支持 |
 | 409 | `EMAIL_TAKEN` | 注册邮箱已存在 |
-| 409 | `CONSENT_REQUIRED` | 手动签到前尚未同意托管或已撤回同意 |
-| 409 | `DATA_NOT_UPLOADED` | 手动签到前尚未上传云端数据 |
-| 409 | `NO_ROLES` | 没有可签到的角色 |
+| 405 | `MANUAL_CHECKIN_DISABLED` | 手动签到已禁用，`POST /api/v1/checkins` 返回 405 |
 | 409 | `RUN_IN_PROGRESS` | 已有签到任务正在运行（`details[0].message` 为进行中的 `runId`） |
 | 409 | `AMBIGUOUS_ROLE` | `PATCH /roles/{id}` 只传 `roleId` 时匹配到多个游戏角色，需改用 `game:roleId` |
-| 413 | `PAYLOAD_TOO_LARGE` | 请求体超过上限（默认 1 MB；`POST /checkins` 64 KB；`PATCH /roles/{key}` 16 KB） |
+| 413 | `PAYLOAD_TOO_LARGE` | 请求体超过上限（默认 1 MB；`PATCH /roles/{key}` 16 KB） |
 | 429 | `RATE_LIMITED`（OpenAPI 占位） | 预留的限流响应；当前未启用，OpenAPI 带 `Retry-After` 头声明 |
 | 500 | `DATA_CORRUPTED` | 云端 R2 配置文件无法读取或解析 |
 | 503 | `TURNSTILE_UNAVAILABLE` | 调用 Cloudflare Turnstile siteverify 失败或网络异常 |
@@ -160,12 +156,13 @@ Authorization: Bearer <token>
 | `POST` | `/api/v1/me/password` | 是 | 修改密码 |
 | `GET` | `/api/v1/data` | 是 | 脱敏后的云端数据摘要 |
 | `PUT` | `/api/v1/data` | 是 | 同意并上传/覆盖云端数据（仅 EndProtocol 客户端） |
+| `GET` | `/api/v1/data/profile` | 是 | 读取完整云端配置用于覆盖本地（仅 EndProtocol 客户端） |
 | `DELETE` | `/api/v1/data` | 是 | 撤回同意并删除云端数据 |
 | `GET` | `/api/v1/overview` | 是 | Dashboard 总览 |
 | `GET` | `/api/v1/roles` | 是 | 角色索引列表（筛选/搜索/分页） |
 | `PATCH` | `/api/v1/roles/{roleKey}` | 是 | 切换角色的云端签到开关 |
 | `GET` | `/api/v1/checkins` | 是 | 签到任务历史（筛选/分页） |
-| `POST` | `/api/v1/checkins` | 是 | 创建手动签到任务（全部或指定角色） |
+| `POST` | `/api/v1/checkins` | 是 | 已禁用：手动签到返回 `405 MANUAL_CHECKIN_DISABLED` |
 | `GET` | `/api/v1/checkins/{runId}` | 是 | 查询签到任务及逐角色结果 |
 
 所有路径支持 `OPTIONS` 预检（返回 `204`）。
@@ -486,6 +483,35 @@ Authorization: Bearer <token>
 }
 ```
 
+#### `GET /api/v1/data/profile`
+
+仅接受 EndProtocol 客户端：必须携带 `X-EndProtocol-Client: endprotocol`，否则返回 `403 CLIENT_UPLOAD_REQUIRED`。用于 EndProtocol 客户端登录后的数据同步：读取云端完整配置，以便用户选择「覆盖本地」。
+
+响应 `200`：
+
+```json
+{
+  "uploaded": true,
+  "uploadedAt": "2026-12-27T14:20:36.791Z",
+  "revision": 1,
+  "accounts": [
+    {
+      "userId": "local-account-id",
+      "nickname": "主账号",
+      "cred": "<SKLAND_CRED>",
+      "token": "<SKLAND_TOKEN>",
+      "hytoken": "<HYTOKEN>",
+      "roles": [
+        { "roleId": "1001", "game": "endfield", "serverId": "1", "nickname": "管理员", "level": 60, "cloudSign": true }
+      ]
+    }
+  ],
+  "source": { "app": "EndProtocol", "appVersion": "0.1.7", "exportedAt": "2026-12-27T14:00:00Z" }
+}
+```
+
+错误：`403 CLIENT_UPLOAD_REQUIRED`、`500 DATA_CORRUPTED`。
+
 ---
 
 ### 3.5 总览
@@ -611,7 +637,7 @@ Authorization: Bearer <token>
 }
 ```
 
-> `cloudSign` 只影响定时任务；手动签到不检查该开关。
+> `cloudSign` 仅控制角色是否参与每日定时签到（08:00 / 16:00）；手动签到已禁用。
 
 ---
 
@@ -623,7 +649,7 @@ Authorization: Bearer <token>
 
 | 参数 | 类型 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| `kind` | string | 全部 | `manual` / `schedule` / `retry` |
+| `kind` | string | 全部 | `schedule` / `retry`（`manual` 仅用于历史记录） |
 | `status` | string | 全部 | `running` / `completed` / `failed` / `skipped` |
 | `limit` | integer | 20 | 1–100 |
 | `offset` | integer | 0 | ≥ 0 |
@@ -655,42 +681,13 @@ Authorization: Bearer <token>
 
 #### `POST /api/v1/checkins`
 
-对一个用户的全部角色或指定角色创建异步签到任务。
-
-请求体可省略（空请求体等价于 `{}`）或为：
+手动签到已禁用，固定返回 `405`：
 
 ```json
-{ "roleKeys": ["endfield:1001", "arknights:2002"] }
+{ "error": "手动签到已禁用，请使用每日定时签到", "code": "MANUAL_CHECKIN_DISABLED" }
 ```
 
-- `roleKeys` 省略：签到当前用户 `role_index` 中全部角色（不区分 `cloudSign`）。
-- 提供 `roleKeys`：非空字符串数组，最多 200 个；去重后必须全部存在于当前用户角色索引，否则 `400 VALIDATION_ERROR`。
-- 前置条件：已同意（否则 `409 CONSENT_REQUIRED`）、已上传且配置存在（否则 `409 DATA_NOT_UPLOADED`）、角色非空（否则 `409 NO_ROLES`）、无运行中任务（否则 `409 RUN_IN_PROGRESS`）。
-- 请求体上限 64 KB。
-
-响应 `202 Accepted`，带 `Location: /api/v1/checkins/{runId}`：
-
-```json
-{
-  "run": {
-    "id": "run_97bdbd5e64ae4e7a865d7f4934243122",
-    "kind": "manual",
-    "runDate": "2026-12-27",
-    "status": "running",
-    "trigger": "manual",
-    "total": 2,
-    "succeeded": 0,
-    "alreadySigned": 0,
-    "failed": 0,
-    "startedAt": "2026-12-27T14:20:40.925Z",
-    "finishedAt": null,
-    "durationMs": null,
-    "error": null
-  }
-}
-```
-
-任务在 `ctx.waitUntil` 中后台执行，客户端应轮询 `GET /api/v1/checkins/{runId}`，直到 `run.status` 不再是 `running`。
+每日 08:00 主签到与 16:00 失败重试由 Cron 自动触发；`cloudSign` 控制角色是否参与。
 
 #### `GET /api/v1/checkins/{runId}`
 
@@ -836,23 +833,10 @@ curl -s -X PATCH "$BASE/me" \
   -H "Content-Type: application/json" \
   -d '{"cloudEnabled":true}'
 
-# 5. 一次性签到全部角色（空请求体）
-RUN=$(curl -s -X POST "$BASE/checkins" -H "Authorization: Bearer $TOKEN" \
-  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.parse(s).run.id))')
-
-# 6. 轮询结果
-curl -s "$BASE/checkins/$RUN" -H "Authorization: Bearer $TOKEN"
-
-# 7. 只签到指定角色
-curl -s -X POST "$BASE/checkins" \
-  -H "Authorization: Bearer $TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"roleKeys":["endfield:1001"]}'
-
-# 8. 撤回同意并删除云端数据
+# 5. 撤回同意并删除云端数据
 curl -s -X DELETE "$BASE/data" -H "Authorization: Bearer $TOKEN"
 
-# 9. 删除账户
+# 6. 删除账户
 curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "$BASE/me" \
   -H "Authorization: Bearer $TOKEN" \
   -H "Content-Type: application/json" \
@@ -868,8 +852,8 @@ Dashboard 位于 `dashboard/`，使用 React 19 + Vite 7 + MUI 7 + react-router-
 | 路由 | 页面 | 主要操作 |
 | --- | --- | --- |
 | `/login` | 登录/注册 | 邮箱密码登录、注册、Turnstile 人机验证、查看服务状态与计划时间 |
-| `/` | 总览 | 一键签到全部角色、`Ctrl+Enter` 快捷打开确认、查看运行中进度、当日 08:00/16:00 任务状态、云端签到总开关、按游戏统计 |
-| `/roles` | 角色 | 搜索（`/` 聚焦）、按游戏/最近状态/云端开关筛选、分页、切换 `cloudSign`、单角色签到并跳转任务详情 |
+| `/` | 总览 | 查看运行中进度、当日 08:00/16:00 任务状态、云端签到总开关、按游戏统计 |
+| `/roles` | 角色 | 搜索（`/` 聚焦）、按游戏/最近状态/云端开关筛选、分页、切换 `cloudSign` |
 | `/runs` | 签到记录 | 按类型/状态筛选、分页、打开任务详情抽屉（自动轮询、逐角色结果、展开上游响应） |
 | `/data` | 云端数据 | 只读查看脱敏摘要、同意状态、撤回同意并清除云端数据；不支持网站上传或粘贴凭据 |
 | `/settings` | 设置 | 修改显示名称、云端签到开关、修改密码、深色/浅色主题切换、删除账户 |
@@ -956,4 +940,4 @@ npx wrangler deploy
 - 请求日志为结构化 JSON（`api_request`），只记录 requestId、方法、路径、状态码、耗时，不记录请求体、邮箱或 Token。
 - 同意版本变更时可通过修改 `CONSENT_VERSION` 强制所有用户重新确认后再上传；旧数据仍可通过 `DELETE /data` 撤回。
 - 单账号上传限制：≤ 50 账号、≤ 200 角色（总/单账号）、字段长度与数值范围见 §3.4。
-- 同一用户同时只运行一个签到任务；手动签到返回 202 后需轮询结果。
+- 同一用户同时只运行一个签到任务；手动签到已禁用，签到仅由每日 Cron 触发。

@@ -402,7 +402,14 @@ export async function handleCheckins(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
-  requireMethod(request, ["GET", "POST"]);
+  if (request.method === "POST") {
+    throw new ApiError(
+      405,
+      "MANUAL_CHECKIN_DISABLED",
+      "不允许手动签到，云端仅在每日 UTC+8 08:00 自动签到、16:00 重试失败角色",
+    );
+  }
+  requireMethod(request, ["GET"]);
   const auth = await authenticate(request, env);
   const user = auth.user;
 

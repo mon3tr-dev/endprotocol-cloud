@@ -123,3 +123,34 @@ describe("assertClientUploadAllowed", () => {
     }
   });
 });
+
+describe("handleProfileSync", () => {
+  it("requires client header and GET", async () => {
+    const { handleProfileSync } = await import("../src/profile");
+    const writeRequest = new Request("https://example.com/api/v1/data/profile", {
+      method: "PUT",
+      headers: { "X-EndProtocol-Client": "endprotocol" },
+    });
+    const writeError = await handleProfileSync(writeRequest, {} as never).catch((e) => e);
+    expect(writeError).toBeInstanceOf(ApiError);
+    expect((writeError as ApiError).status).toBe(405);
+
+    const browserRequest = new Request("https://example.com/api/v1/data/profile", {
+      method: "GET",
+    });
+    const browserError = await handleProfileSync(browserRequest, {} as never).catch((e) => e);
+    expect(browserError).toBeInstanceOf(ApiError);
+    expect((browserError as ApiError).code).toBe("CLIENT_UPLOAD_REQUIRED");
+  });
+});
+
+describe("handleCheckins manual disabled", () => {
+  it("rejects POST manual check-in", async () => {
+    const { handleCheckins } = await import("../src/attendance");
+    const request = new Request("https://example.com/api/v1/checkins", { method: "POST" });
+    const error = await handleCheckins(request, {} as never, {} as never).catch((e) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).status).toBe(405);
+    expect((error as ApiError).code).toBe("MANUAL_CHECKIN_DISABLED");
+  });
+});

@@ -4,13 +4,13 @@ info:
   version: "1.0.0"
   description: |
     EndProtocol 云端签到 Worker API：账户注册/登录、同意与云端数据托管（凭据存 R2，索引与状态存 D1）、
-    角色签到索引、手动一键签到、UTC+8 08:00 定时签到与 16:00 失败重试、总览与签到历史。
+    角色签到索引、UTC+8 08:00 定时签到与 16:00 失败重试、总览与签到历史；手动签到已禁用。
 
     - 认证：Bearer Token（`Authorization: Bearer <token>`）。
     - 时间：API 时间戳为 UTC ISO 8601；业务日期 `runDate` / `today.date` 为 UTC+8 `YYYY-MM-DD`。
     - 错误格式统一为 `{ "error", "code", "details?" }`。
     - 人机验证：启用 Turnstile 时，`POST /auth/register` 与 `POST /auth/login` 必须携带 `turnstileToken`（action 分别为 `register` / `login`，单次有效约 300 秒）。
-    - 仅客户端上传：`PUT /data` 必须携带请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 不提供上传入口。
+    - 仅客户端上传与同步：`PUT /data` 与 `GET /data/profile` 必须携带请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 不提供上传入口或明文凭据。
     - 403 用于人机验证失败（`TURNSTILE_FAILED`）与网页端违规上传（`CLIENT_UPLOAD_REQUIRED`）；429 为预留限流响应，当前未启用。
     - 默认托管实例为 `https://cloud.msk-network.cn`；项目支持自托管，可在 EndProtocol 客户端配置任意兼容服务地址。
 servers:
@@ -34,7 +34,7 @@ tags:
   - name: Roles
     description: 角色签到索引与云端签到开关
   - name: Check-ins
-    description: 手动/定时签到任务与结果
+    description: 定时签到任务与结果（手动签到已禁用）
 
 paths:
   /:
@@ -395,6 +395,42 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  /data/profile:
+    get:
+      tags: [Data]
+      operationId: getDataProfile
+      summary: 读取完整云端配置用于覆盖本地
+      description: |
+        仅 EndProtocol 客户端可调用，必须携带 `X-EndProtocol-Client: endprotocol` 请求头。
+        返回云端完整配置（含账号与角色凭据），用于客户端登录后的数据同步「覆盖本地」。
+        网页 Dashboard 不提供该入口。
+      parameters:
+        - name: X-EndProtocol-Client
+          in: header
+          required: true
+          description: 客户端标识，仅 EndProtocol 桌面/客户端应用可读取
+          schema:
+            type: string
+            enum: [endprotocol]
+            example: endprotocol
+      responses:
+        "200":
+          description: 完整云端配置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProfileSyncResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
   /overview:
     get:
       tags: [Overview]
@@ -503,7 +539,7 @@ paths:
       description: |
         推荐使用完整 roleKey（`game:roleId`，如 `endfield:1001`）。
         只传 roleId 时仅在用户内唯一匹配时生效，否则返回 409 AMBIGUOUS_ROLE。
-        `cloudSign` 只影响 08:00 / 16:00 定时任务，不影响手动一键签到。
+        `cloudSign` 只影响 08:00 / 16:00 定时任务。
       parameters:
         - name: roleKey
           in: path
@@ -604,40 +640,21 @@ paths:
     post:
       tags: [Check-ins]
       operationId: createCheckin
-      summary: 创建手动一键签到任务
-      description: |
-        省略请求体或传 `{}` 表示签到当前用户的全部角色；传 `roleKeys` 时只签到指定角色。
-        任务异步执行，返回 202 与 `Location: /api/v1/checkins/{runId}`，需轮询详情。
-        已有运行中任务时返回 409 RUN_IN_PROGRESS。请求体上限 64 KB。
-      requestBody:
-        required: false
-        content:
-          application/json:
-            schema:
-              $ref: "#/components/schemas/CheckinCreateRequest"
+      summary: 手动一键签到（已禁用）
+      description: 手动签到已禁用。每日 08:00 主签到与 16:00 失败重试由 Cron 自动触发；调用本接口固定返回 405 `MANUAL_CHECKIN_DISABLED`。
+      deprecated: true
       responses:
-        "202":
-          description: 任务已创建并开始异步执行
-          headers:
-            Location:
-              description: 新任务详情路径
-              schema:
-                type: string
-              example: /api/v1/checkins/run_97bdbd5e64ae4e7a865d7f4934243122
+        "405":
+          description: 手动签到已禁用
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RunCreatedResponse"
-        "400":
-          $ref: "#/components/responses/BadRequest"
+                $ref: "#/components/schemas/Error"
+              example:
+                error: 手动签到已禁用，请使用每日定时签到
+                code: MANUAL_CHECKIN_DISABLED
         "401":
           $ref: "#/components/responses/Unauthorized"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "409":
-          $ref: "#/components/responses/Conflict"
-        "413":
-          $ref: "#/components/responses/PayloadTooLarge"
         "429":
           $ref: "#/components/responses/TooManyRequests"
         "500":
@@ -1158,6 +1175,92 @@ components:
           enum: [ready, refreshable, missing]
           description: ready=有 cred+token；refreshable=可用 hytoken 刷新；missing=凭据缺失
           example: ready
+
+    ProfileSyncRole:
+      type: object
+      required: [roleId, game]
+      properties:
+        roleId:
+          type: string
+          example: "1001"
+        game:
+          type: string
+          enum: [endfield, arknights]
+          example: endfield
+        serverId:
+          type: string
+          example: "1"
+        bindingUid:
+          type: string
+          nullable: true
+          example: "300000001"
+        nickname:
+          type: string
+          example: 管理员
+        level:
+          type: integer
+          example: 60
+        cloudSign:
+          type: boolean
+          example: true
+
+    ProfileSyncAccount:
+      type: object
+      required: [userId]
+      properties:
+        userId:
+          type: string
+          example: local-account-id
+        nickname:
+          type: string
+          example: 主账号
+        cred:
+          type: string
+          description: 森空岛 cred（仅客户端可读）
+        token:
+          type: string
+          description: 森空岛 token（仅客户端可读）
+        hytoken:
+          type: string
+          description: 鹰角 hytoken（仅客户端可读）
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileSyncRole"
+
+    ProfileSyncResponse:
+      type: object
+      required: [uploaded, uploadedAt, revision, accounts, source]
+      properties:
+        uploaded:
+          type: boolean
+          example: true
+        uploadedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: "2026-12-27T14:20:36.791Z"
+        revision:
+          type: integer
+          example: 1
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ProfileSyncAccount"
+        source:
+          type: object
+          nullable: true
+          properties:
+            app:
+              type: string
+              example: EndProtocol
+            appVersion:
+              type: string
+              example: "0.1.7"
+            exportedAt:
+              type: string
+              format: date-time
+              example: "2026-12-27T14:00:00Z"
 
     DataResponse:
       type: object
