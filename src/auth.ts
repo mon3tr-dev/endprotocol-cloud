@@ -6,13 +6,13 @@ import {
 } from "./crypto";
 import {
   audit,
-  deleteR2Prefix,
+  deleteUserAccount,
   getRequiredConsentVersion,
   getUserById,
+  isRegistrationEnabled,
   makeUserId,
   publicUser,
   SESSION_TTL_MS,
-  userPrefix,
 } from "./db";
 import { ApiError, type ErrorDetail, jsonResponse, readJsonBody, requireMethod } from "./http";
 import { nowIso } from "./time";
@@ -75,6 +75,13 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
     await env.DB.prepare("DELETE FROM sessions WHERE token_hash = ?").bind(tokenHash).run();
     throw new ApiError(401, "SESSION_INVALID", "登录会话已过期，请重新登录");
   }
+  if (row.banned_at) {
+    throw new ApiError(
+      403,
+      "ACCOUNT_BANNED",
+      row.ban_reason ? `账号已被封禁：${row.ban_reason}` : "账号已被封禁，请联系管理员",
+    );
+  }
 
   const lastUsed = Date.parse(row.session_last_used_at);
   if (!Number.isFinite(lastUsed) || Date.now() - lastUsed > 5 * 60 * 1000) {
@@ -85,6 +92,15 @@ export async function authenticate(request: Request, env: Env): Promise<AuthCont
 
   const { session_expires_at: _expires, session_last_used_at: _lastUsed, ...user } = row;
   return { user, tokenHash };
+}
+
+/** 管理员权限校验：必须已登录且 users.is_admin = 1。 */
+export async function requireAdmin(request: Request, env: Env): Promise<AuthContext> {
+  const auth = await authenticate(request, env);
+  if (!auth.user.is_admin) {
+    throw new ApiError(403, "FORBIDDEN", "需要管理员权限");
+  }
+  return auth;
 }
 
 async function createSession(
@@ -109,6 +125,9 @@ async function createSession(
 
 export async function handleRegister(request: Request, env: Env): Promise<Response> {
   requireMethod(request, ["POST"]);
+  if (!(await isRegistrationEnabled(env))) {
+    throw new ApiError(403, "REGISTRATION_DISABLED", "新账号注册已关闭，请联系管理员");
+  }
   const body = await readJsonBody(request);
   const details: ErrorDetail[] = [];
 
@@ -201,6 +220,13 @@ export async function handleLogin(request: Request, env: Env): Promise<Response>
     user.password_iterations,
   );
   if (!valid) throw new ApiError(401, "INVALID_CREDENTIALS", "邮箱或密码错误");
+  if (user.banned_at) {
+    throw new ApiError(
+      403,
+      "ACCOUNT_BANNED",
+      user.ban_reason ? `账号已被封禁：${user.ban_reason}` : "账号已被封禁，请联系管理员",
+    );
+  }
 
   const now = nowIso();
   await env.DB.prepare("DELETE FROM sessions WHERE expires_at <= ?").bind(now).run();
@@ -295,15 +321,7 @@ export async function handleMe(request: Request, env: Env): Promise<Response> {
     );
     if (!valid) throw new ApiError(401, "INVALID_PASSWORD", "密码不正确，无法删除账户");
 
-    await deleteR2Prefix(env, userPrefix(auth.user.id));
-    await env.DB.batch([
-      env.DB.prepare("DELETE FROM run_items WHERE user_id = ?").bind(auth.user.id),
-      env.DB.prepare("DELETE FROM runs WHERE user_id = ?").bind(auth.user.id),
-      env.DB.prepare("DELETE FROM role_index WHERE user_id = ?").bind(auth.user.id),
-      env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(auth.user.id),
-      env.DB.prepare("DELETE FROM audit_log WHERE user_id = ?").bind(auth.user.id),
-      env.DB.prepare("DELETE FROM users WHERE id = ?").bind(auth.user.id),
-    ]);
+    await deleteUserAccount(env, auth.user.id);
     return new Response(null, { status: 204 });
   }
 

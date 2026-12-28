@@ -6,6 +6,7 @@ import {
 } from "./db";
 import { createRunningRun, executeRun, targetFromRoleRow } from "./attendance";
 import type { ExecuteRunParams } from "./attendance";
+import { getDid } from "./fingerprint";
 import { PRIMARY_CRON, RETRY_CRON, nowIso, sanitizeMessage, shanghaiDateKey } from "./time";
 import type { Env, RoleIndexRow, RunKind, UserRow } from "./types";
 
@@ -17,6 +18,7 @@ async function listEligibleUsers(env: Env): Promise<UserRow[]> {
     const page = await env.DB.prepare(
       `SELECT * FROM users
        WHERE cloud_enabled = 1 AND consent_granted = 1 AND data_uploaded_at IS NOT NULL
+         AND banned_at IS NULL
        ORDER BY created_at ASC
        LIMIT ? OFFSET ?`,
     )
@@ -115,6 +117,18 @@ export async function runScheduledTick(
 
   const users = await listEligibleUsers(env);
   const plans: ExecuteRunParams[] = [];
+
+  // 同一轮定时任务只获取一次 dId，由该轮所有用户/角色共享。
+  let tickDid: string | undefined;
+  if (users.length > 0) {
+    try {
+      tickDid = await getDid(env);
+    } catch (error) {
+      console.warn("Failed to acquire dId for scheduled tick, falling back per run", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
 
   for (const user of users) {
     const existing = await env.DB.prepare(
@@ -218,6 +232,7 @@ export async function runScheduledTick(
       trigger,
       startedAt,
       targets,
+      did: tickDid,
     });
     await audit(env, user.id, `${kind}.run`, { runId, date: runDate, total: targets.length });
   }

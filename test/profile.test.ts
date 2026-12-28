@@ -65,6 +65,14 @@ describe("parseUploadPayload", () => {
     expect(parsed.accounts[0].cred).toBe("");
   });
 
+  it("accepts cred-only accounts (no token/device_token required)", () => {
+    const parsed = parseUploadPayload({
+      accounts: [{ userId: "acc-1", cred: "cred-only", roles: [] }],
+    });
+    expect(parsed.accounts[0].cred).toBe("cred-only");
+    expect(parsed.accounts[0].token).toBe("");
+  });
+
   it("validates game-specific required fields and duplicates", () => {
     const error = expectApiError(() =>
       parseUploadPayload({

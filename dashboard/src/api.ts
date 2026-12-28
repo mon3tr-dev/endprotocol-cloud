@@ -1,6 +1,14 @@
 import type {
+  AdminAuditEntry,
+  AdminOverview,
+  AdminRoleRow,
+  AdminRunDetailResponse,
+  AdminRunRow,
+  AdminUserDetail,
   DataResponse,
   ErrorDetail,
+  GameDataResponse,
+  GameDataRolesResponse,
   HealthResponse,
   MeResponse,
   OverviewResponse,
@@ -239,6 +247,120 @@ export const api = {
 
   getCheckin(runId: string): Promise<RunDetailResponse> {
     return request<RunDetailResponse>(`/checkins/${encodeURIComponent(runId)}`);
+  },
+
+  /* ---------------------------- 游戏数据 ---------------------------- */
+
+  getGameDataRoles(): Promise<GameDataRolesResponse> {
+    return request<GameDataRolesResponse>("/game-data/roles");
+  },
+
+  getGameData(roleKey: string, refresh = false): Promise<GameDataResponse> {
+    const suffix = refresh ? "?refresh=1" : "";
+    return request<GameDataResponse>(
+      `/game-data/${encodeURIComponent(roleKey)}${suffix}`,
+    );
+  },
+
+  /* ---------------------------- 管理后台 ---------------------------- */
+
+  getAdminOverview(): Promise<AdminOverview> {
+    return request<AdminOverview>("/admin/overview");
+  },
+
+  getAdminSettings(): Promise<{ registrationEnabled: boolean }> {
+    return request<{ registrationEnabled: boolean }>("/admin/settings");
+  },
+
+  updateAdminSettings(registrationEnabled: boolean): Promise<{ registrationEnabled: boolean }> {
+    return request<{ registrationEnabled: boolean }>("/admin/settings", {
+      method: "PUT",
+      body: { registrationEnabled },
+    });
+  },
+
+  getAdminUsers(params: {
+    search?: string;
+    status?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<Paginated<PublicUser>> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== "") query.set(key, String(value));
+    }
+    const suffix = query.toString();
+    return request<Paginated<PublicUser>>(`/admin/users${suffix ? `?${suffix}` : ""}`);
+  },
+
+  getAdminUser(userId: string): Promise<AdminUserDetail> {
+    return request<AdminUserDetail>(`/admin/users/${encodeURIComponent(userId)}`);
+  },
+
+  banAdminUser(userId: string, reason?: string): Promise<{ user: PublicUser }> {
+    return request<{ user: PublicUser }>(`/admin/users/${encodeURIComponent(userId)}/ban`, {
+      method: "POST",
+      body: reason ? { reason } : {},
+    });
+  },
+
+  unbanAdminUser(userId: string): Promise<{ user: PublicUser }> {
+    return request<{ user: PublicUser }>(`/admin/users/${encodeURIComponent(userId)}/unban`, {
+      method: "POST",
+    });
+  },
+
+  deleteAdminUser(userId: string): Promise<void> {
+    return request<void>(`/admin/users/${encodeURIComponent(userId)}`, { method: "DELETE" });
+  },
+
+  getAdminRoles(params: {
+    userId?: string;
+    game?: string;
+    status?: string;
+    search?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<Paginated<AdminRoleRow>> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== "") query.set(key, String(value));
+    }
+    const suffix = query.toString();
+    return request<Paginated<AdminRoleRow>>(`/admin/roles${suffix ? `?${suffix}` : ""}`);
+  },
+
+  getAdminCheckins(params: {
+    userId?: string;
+    kind?: string;
+    status?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<Paginated<AdminRunRow>> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== "") query.set(key, String(value));
+    }
+    const suffix = query.toString();
+    return request<Paginated<AdminRunRow>>(`/admin/checkins${suffix ? `?${suffix}` : ""}`);
+  },
+
+  getAdminCheckin(runId: string): Promise<AdminRunDetailResponse> {
+    return request<AdminRunDetailResponse>(`/admin/checkins/${encodeURIComponent(runId)}`);
+  },
+
+  getAdminAudit(params: {
+    action?: string;
+    userId?: string;
+    limit?: number;
+    offset?: number;
+  }): Promise<Paginated<AdminAuditEntry>> {
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(params)) {
+      if (value !== undefined && value !== "") query.set(key, String(value));
+    }
+    const suffix = query.toString();
+    return request<Paginated<AdminAuditEntry>>(`/admin/audit${suffix ? `?${suffix}` : ""}`);
   },
 };
 

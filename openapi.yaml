@@ -11,7 +11,9 @@ info:
     - 错误格式统一为 `{ "error", "code", "details?" }`。
     - 人机验证：启用 Turnstile 时，`POST /auth/register` 与 `POST /auth/login` 必须携带 `turnstileToken`（action 分别为 `register` / `login`，单次有效约 300 秒）。
     - 仅客户端上传与同步：`PUT /data` 与 `GET /data/profile` 必须携带请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 不提供上传入口或明文凭据。
-    - 403 用于人机验证失败（`TURNSTILE_FAILED`）与网页端违规上传（`CLIENT_UPLOAD_REQUIRED`）；429 为预留限流响应，当前未启用。
+    - 403 用于人机验证失败（`TURNSTILE_FAILED`）、网页端违规上传（`CLIENT_UPLOAD_REQUIRED`）、非管理员访问 `/admin/*`（`FORBIDDEN`）、被封禁账号（`ACCOUNT_BANNED`）与关闭注册（`REGISTRATION_DISABLED`）；429 为预留限流响应，当前未启用。
+    - 管理员接口：`/admin/*` 需要 `users.is_admin = 1`；可查看全站数据、封禁/解封/删除账号、开关新账号注册、查看审计日志。
+    - 游戏数据：`/game-data/roles` 与 `/game-data/{roleKey}` 使用云端凭据代理拉取森空岛数据并在 R2 缓存 5 分钟（`?refresh=1` 强刷）。
     - 默认托管实例为 `https://cloud.msk-network.cn`；项目支持自托管，可在 EndProtocol 客户端配置任意兼容服务地址。
 servers:
   - url: https://cloud.msk-network.cn/api/v1
@@ -35,6 +37,10 @@ tags:
     description: 角色签到索引与云端签到开关
   - name: Check-ins
     description: 定时签到任务与结果（手动签到已禁用）
+  - name: Game Data
+    description: 角色游戏数据（终末地 card/detail、明日方舟 player/info）与 R2 缓存
+  - name: Admin
+    description: 管理员后台：总览、注册开关、用户管理、全站监管与审计日志
 
 paths:
   /:
@@ -694,6 +700,449 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
+  /game-data/roles:
+    get:
+      tags: [Game Data]
+      operationId: getGameDataRoles
+      summary: 获取可展示的游戏角色与凭据状态
+      description: 返回当前用户 role_index 中的角色，以及对应账号凭据是否 ready / refreshable / missing。
+      responses:
+        "200":
+          description: 角色列表
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GameDataRolesResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /game-data/{roleKey}:
+    get:
+      tags: [Game Data]
+      operationId: getGameDataDetail
+      summary: 拉取单个角色的游戏数据
+      description: |
+        优先读取 R2 中 5 分钟内的缓存；未命中或 `refresh=1` 时，获取一次 dId 并代理调用森空岛
+        终末地 card/detail 或明日方舟 player/info，成功后写回缓存。凭据刷新会自动写回 profile.json。
+      parameters:
+        - name: roleKey
+          in: path
+          required: true
+          description: 角色键（game:roleId）
+          schema:
+            type: string
+          example: endfield:1001
+        - name: refresh
+          in: query
+          required: false
+          description: 传 1 跳过缓存强制刷新
+          schema:
+            type: string
+            enum: ["1"]
+      responses:
+        "200":
+          description: 游戏数据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GameDataResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 缺少云端数据或凭据（DATA_NOT_UPLOADED / CREDENTIAL_MISSING）
+          $ref: "#/components/responses/Conflict"
+        "502":
+          description: 上游请求失败或返回空数据（GAME_DATA_UPSTREAM_ERROR）
+          $ref: "#/components/responses/BadGateway"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /admin:
+    get:
+      tags: [Admin]
+      operationId: getAdminOverview
+      summary: 管理员总览
+      description: 需要管理员权限。返回全站用户/角色/任务统计、注册开关与最近 10 条审计事件。
+      responses:
+        "200":
+          description: 总览统计
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOverview"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/overview:
+    get:
+      tags: [Admin]
+      operationId: getAdminOverviewAlias
+      summary: 管理员总览（别名）
+      responses:
+        "200":
+          description: 同 `/admin`
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminOverview"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/settings:
+    get:
+      tags: [Admin]
+      operationId: getAdminSettings
+      summary: 读取站点设置
+      responses:
+        "200":
+          description: 当前站点设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSettings"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    put:
+      tags: [Admin]
+      operationId: updateAdminSettings
+      summary: 更新站点设置（新账号注册开关）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminSettingsUpdate"
+      responses:
+        "200":
+          description: 更新后的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    patch:
+      tags: [Admin]
+      operationId: patchAdminSettings
+      summary: 更新站点设置（PUT 别名）
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdminSettingsUpdate"
+      responses:
+        "200":
+          description: 更新后的设置
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminSettings"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/users:
+    get:
+      tags: [Admin]
+      operationId: listAdminUsers
+      summary: 全站用户列表
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [active, inactive, banned, admin]
+        - name: search
+          in: query
+          description: 匹配邮箱、显示名或用户 ID（≤100 字符）
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 用户分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/PublicUser"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/users/{userId}:
+    get:
+      tags: [Admin]
+      operationId: getAdminUser
+      summary: 用户详情（账号摘要、角色与最近签到任务）
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: 用户详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUserDetail"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Admin]
+      operationId: deleteAdminUser
+      summary: 永久删除用户及其全部云端数据
+      description: 不能删除自己或其他管理员账号；删除 R2 前缀与全部关联 D1 记录。
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "204":
+          description: 删除成功
+        "400":
+          description: CANNOT_DELETE_SELF / CANNOT_DELETE_ADMIN
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /admin/users/{userId}/ban:
+    post:
+      tags: [Admin]
+      operationId: banAdminUser
+      summary: 封禁用户并清空其全部会话
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  maxLength: 200
+                  nullable: true
+                  example: 检测到异常签到行为
+      responses:
+        "200":
+          description: 封禁后的用户
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/PublicUser"
+        "400":
+          description: CANNOT_MODIFY_SELF / CANNOT_BAN_ADMIN / VALIDATION_ERROR
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /admin/users/{userId}/unban:
+    post:
+      tags: [Admin]
+      operationId: unbanAdminUser
+      summary: 解封用户
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: 解封后的用户
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/PublicUser"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /admin/roles:
+    get:
+      tags: [Admin]
+      operationId: listAdminRoles
+      summary: 全站角色监管
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: userId
+          in: query
+          schema:
+            type: string
+        - name: game
+          in: query
+          schema:
+            type: string
+            enum: [endfield, arknights]
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: search
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 角色分页列表（含所属用户信息）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/RoleView"
+                        - type: object
+                          properties:
+                            userId: { type: string }
+                            userEmail: { type: string, nullable: true }
+                            userDisplayName: { type: string, nullable: true }
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/checkins:
+    get:
+      tags: [Admin]
+      operationId: listAdminCheckins
+      summary: 全站签到任务
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: userId
+          in: query
+          schema:
+            type: string
+        - name: kind
+          in: query
+          schema:
+            type: string
+            enum: [schedule, retry]
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [running, completed, failed, skipped]
+      responses:
+        "200":
+          description: 签到任务分页列表（含所属用户信息）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      allOf:
+                        - $ref: "#/components/schemas/RunSummary"
+                        - type: object
+                          properties:
+                            userId: { type: string }
+                            userEmail: { type: string, nullable: true }
+                            userDisplayName: { type: string, nullable: true }
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /admin/checkins/{runId}:
+    get:
+      tags: [Admin]
+      operationId: getAdminCheckin
+      summary: 任意用户的签到任务详情
+      parameters:
+        - name: runId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 任务详情与逐角色结果
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminRunDetailResponse"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /admin/audit:
+    get:
+      tags: [Admin]
+      operationId: listAdminAudit
+      summary: 管理员操作审计日志
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Offset"
+        - name: action
+          in: query
+          description: 模糊匹配动作名（如 admin.user.ban）
+          schema:
+            type: string
+        - name: userId
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 审计日志分页列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AdminAuditEntry"
+                  meta:
+                    $ref: "#/components/schemas/PaginationMeta"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
 components:
   securitySchemes:
     bearerAuth:
@@ -701,6 +1150,30 @@ components:
       scheme: bearer
       bearerFormat: opaque session token
       description: 注册或登录返回的 Bearer Token，有效期 30 天；服务端仅保存其 SHA-256。
+
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 200
+        default: 20
+    Offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+      example: usr_13345cf2-8308-4e8e-b28c-4bb2d19b50c2
 
   responses:
     BadRequest:
@@ -725,14 +1198,14 @@ components:
             error: "缺少 Authorization: Bearer <token> 认证头"
             code: UNAUTHORIZED
     Forbidden:
-      description: 人机验证失败（TURNSTILE_FAILED）或网页端尝试上传（CLIENT_UPLOAD_REQUIRED）；当前资源均按登录用户隔离，不会返回权限类 FORBIDDEN
+      description: 权限或人机验证拒绝（TURNSTILE_FAILED / CLIENT_UPLOAD_REQUIRED / FORBIDDEN / ACCOUNT_BANNED / REGISTRATION_DISABLED）
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
           example:
-            error: 人机验证未通过，请重试
-            code: TURNSTILE_FAILED
+            error: 需要管理员权限
+            code: FORBIDDEN
     NotFound:
       description: 资源不存在（NOT_FOUND / ROLE_NOT_FOUND / RUN_NOT_FOUND）
       content:
@@ -779,6 +1252,18 @@ components:
           example:
             error: Too many requests
             code: RATE_LIMITED
+    BadGateway:
+      description: 森空岛上游调用失败或返回空数据（GAME_DATA_UPSTREAM_ERROR）
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+          example:
+            error: "获取游戏数据失败: API error: code=10000, message=请求异常"
+            code: GAME_DATA_UPSTREAM_ERROR
+            details:
+              - field: kind
+                message: session_invalid
     InternalServerError:
       description: 服务端错误（INTERNAL_ERROR / DATA_CORRUPTED）
       content:
@@ -853,6 +1338,10 @@ components:
         - dataRevision
         - accountCount
         - roleCount
+        - isAdmin
+        - banned
+        - bannedAt
+        - banReason
         - createdAt
         - updatedAt
       properties:
@@ -905,6 +1394,23 @@ components:
           type: integer
           minimum: 0
           example: 2
+        isAdmin:
+          type: boolean
+          description: 是否为管理员（可访问 /admin/*）
+          example: false
+        banned:
+          type: boolean
+          description: 是否已被封禁
+          example: false
+        bannedAt:
+          type: string
+          format: date-time
+          nullable: true
+          example: null
+        banReason:
+          type: string
+          nullable: true
+          example: null
         createdAt:
           type: string
           format: date-time
@@ -1094,7 +1600,7 @@ components:
 
     HealthResponse:
       type: object
-      required: [status, service, version, time, consentVersion, schedule, turnstile, upload]
+      required: [status, service, version, time, consentVersion, registration, schedule, turnstile, upload]
       properties:
         status:
           type: string
@@ -1112,6 +1618,14 @@ components:
         consentVersion:
           type: string
           example: "2026-12-27"
+        registration:
+          type: object
+          required: [enabled]
+          properties:
+            enabled:
+              type: boolean
+              description: 是否允许新账号注册（管理员可在后台关闭）
+              example: true
         schedule:
           $ref: "#/components/schemas/ScheduleInfo"
         turnstile:
@@ -1844,3 +2358,181 @@ components:
             $ref: "#/components/schemas/RunSummary"
         meta:
           $ref: "#/components/schemas/PaginationMeta"
+
+    GameDataRoleItem:
+      type: object
+      required: [key, roleId, game, serverId, nickname, level, accountUserId, credentialStatus]
+      properties:
+        key:
+          type: string
+          example: endfield:1001
+        roleId:
+          type: string
+          example: "1001"
+        game:
+          type: string
+          enum: [endfield, arknights]
+        serverId:
+          type: string
+          example: "1"
+        nickname:
+          type: string
+          nullable: true
+        level:
+          type: integer
+          nullable: true
+        accountUserId:
+          type: string
+        credentialStatus:
+          type: string
+          enum: [ready, refreshable, missing]
+
+    GameDataRolesResponse:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: "#/components/schemas/GameDataRoleItem"
+        meta:
+          type: object
+          required: [total, hasProfile]
+          properties:
+            total:
+              type: integer
+            hasProfile:
+              type: boolean
+
+    GameDataRoleInfo:
+      type: object
+      required: [key, roleId, game, serverId, nickname, level, accountUserId]
+      properties:
+        key: { type: string }
+        roleId: { type: string }
+        game: { type: string, enum: [endfield, arknights] }
+        serverId: { type: string }
+        nickname: { type: string, nullable: true }
+        level: { type: integer, nullable: true }
+        accountUserId: { type: string }
+
+    GameDataResponse:
+      type: object
+      required: [role, fetchedAt, cached, data]
+      properties:
+        role:
+          $ref: "#/components/schemas/GameDataRoleInfo"
+        fetchedAt:
+          type: string
+          format: date-time
+        cached:
+          type: boolean
+          description: 是否来自 R2 5 分钟缓存
+        data:
+          type: object
+          description: 终末地为 `{ detail: EndfieldDetail }`，明日方舟为 ArknightsPlayerInfo
+
+    AdminSettings:
+      type: object
+      required: [registrationEnabled]
+      properties:
+        registrationEnabled:
+          type: boolean
+          description: 是否允许新用户注册
+          example: true
+
+    AdminSettingsUpdate:
+      type: object
+      required: [registrationEnabled]
+      properties:
+        registrationEnabled:
+          type: boolean
+          example: false
+
+    AdminAuditEntry:
+      type: object
+      required: [id, action, createdAt]
+      properties:
+        id: { type: integer }
+        userId: { type: string, nullable: true }
+        userEmail: { type: string, nullable: true }
+        userDisplayName: { type: string, nullable: true }
+        action:
+          type: string
+          example: admin.user.ban
+        detail: { type: string, nullable: true }
+        createdAt:
+          type: string
+          format: date-time
+
+    AdminOverview:
+      type: object
+      required: [users, roles, runs, registrationEnabled, today, recentAudit]
+      properties:
+        users:
+          type: object
+          required: [total, active, banned, admins]
+          properties:
+            total: { type: integer }
+            active: { type: integer }
+            banned: { type: integer }
+            admins: { type: integer }
+        roles:
+          type: object
+          required: [total, failed]
+          properties:
+            total: { type: integer }
+            failed: { type: integer }
+        runs:
+          type: object
+          required: [total, today, running]
+          properties:
+            total: { type: integer }
+            today: { type: integer }
+            running: { type: integer }
+        registrationEnabled: { type: boolean }
+        today:
+          type: string
+          description: UTC+8 业务日期
+          example: "2026-12-28"
+        recentAudit:
+          type: array
+          items:
+            $ref: "#/components/schemas/AdminAuditEntry"
+
+    AdminUserDetail:
+      type: object
+      required: [user, accounts, roles, runs]
+      properties:
+        user:
+          $ref: "#/components/schemas/PublicUser"
+        accounts:
+          type: array
+          items:
+            $ref: "#/components/schemas/DataAccountSummary"
+        roles:
+          type: array
+          items:
+            $ref: "#/components/schemas/RoleView"
+        runs:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunSummary"
+
+    AdminRunDetailResponse:
+      type: object
+      required: [run, user, items]
+      properties:
+        run:
+          $ref: "#/components/schemas/RunSummary"
+        user:
+          type: object
+          required: [id, email, displayName]
+          properties:
+            id: { type: string }
+            email: { type: string }
+            displayName: { type: string, nullable: true }
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RunItem"

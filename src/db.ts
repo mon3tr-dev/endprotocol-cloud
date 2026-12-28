@@ -56,9 +56,62 @@ export function publicUser(row: UserRow): PublicUser {
     dataRevision: row.data_revision ?? 0,
     accountCount: row.account_count ?? 0,
     roleCount: row.role_count ?? 0,
+    isAdmin: Boolean(row.is_admin),
+    banned: Boolean(row.banned_at),
+    bannedAt: row.banned_at ?? null,
+    banReason: row.ban_reason ?? null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
+}
+
+export const REGISTRATION_ENABLED_KEY = "registration_enabled";
+
+/** 读取站点设置（默认回退值），表不存在时也安全回退。 */
+export async function getSiteSetting(
+  env: Env,
+  key: string,
+  fallback: string,
+): Promise<string> {
+  try {
+    const row = await env.DB.prepare("SELECT value FROM site_settings WHERE key = ?")
+      .bind(key)
+      .first<{ value: string }>();
+    return row?.value ?? fallback;
+  } catch (error) {
+    console.warn("Failed to read site setting", { key, error });
+    return fallback;
+  }
+}
+
+export async function setSiteSetting(
+  env: Env,
+  key: string,
+  value: string,
+): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO site_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  )
+    .bind(key, value, nowIso())
+    .run();
+}
+
+export async function isRegistrationEnabled(env: Env): Promise<boolean> {
+  return (await getSiteSetting(env, REGISTRATION_ENABLED_KEY, "1")) !== "0";
+}
+
+/** 彻底删除某个用户：R2 前缀 + D1 全部关联数据（供本人删除与管理员删除复用）。 */
+export async function deleteUserAccount(env: Env, userId: string): Promise<void> {
+  await deleteR2Prefix(env, userPrefix(userId));
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM run_items WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM runs WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM role_index WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM audit_log WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+  ]);
 }
 
 export async function getUserById(env: Env, userId: string): Promise<UserRow | null> {

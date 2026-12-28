@@ -31,6 +31,9 @@ export interface UserRow {
   data_uploaded_at: string | null;
   account_count: number;
   role_count: number;
+  is_admin: number;
+  banned_at: string | null;
+  ban_reason: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -136,6 +139,10 @@ export interface PublicUser {
   dataRevision: number;
   accountCount: number;
   roleCount: number;
+  isAdmin: boolean;
+  banned: boolean;
+  bannedAt: string | null;
+  banReason: string | null;
   createdAt: string;
   updatedAt: string;
 }

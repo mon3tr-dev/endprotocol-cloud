@@ -21,6 +21,10 @@ export interface PublicUser {
   dataRevision: number;
   accountCount: number;
   roleCount: number;
+  isAdmin: boolean;
+  banned: boolean;
+  bannedAt: string | null;
+  banReason: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -44,6 +48,9 @@ export interface HealthResponse {
   version: string;
   time: string;
   consentVersion: string;
+  registration?: {
+    enabled: boolean;
+  };
   turnstile?: {
     enabled: boolean;
     siteKey: string;
@@ -184,4 +191,90 @@ export interface DataResponse {
   roleCount: number;
   consent: ConsentInfo;
   accounts: DataAccountSummary[];
+}
+
+/* ------------------------------------------------------------------ */
+/* 游戏数据（来自森空岛接口，经云端代理）                               */
+/* ------------------------------------------------------------------ */
+
+export interface GameDataRoleItem {
+  key: string;
+  roleId: string;
+  game: Game;
+  serverId: string;
+  nickname: string | null;
+  level: number | null;
+  accountUserId: string;
+  credentialStatus: "ready" | "refreshable" | "missing";
+}
+
+export interface GameDataRolesResponse {
+  data: GameDataRoleItem[];
+  meta: {
+    total: number;
+    hasProfile: boolean;
+  };
+}
+
+export interface GameDataResponse {
+  role: {
+    key: string;
+    roleId: string;
+    game: Game;
+    serverId: string;
+    nickname: string | null;
+    level: number | null;
+    accountUserId: string;
+  };
+  fetchedAt: string;
+  cached: boolean;
+  data: Record<string, unknown>;
+}
+
+/* ------------------------------------------------------------------ */
+/* 管理后台                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface AdminOverview {
+  users: { total: number; active: number; banned: number; admins: number };
+  roles: { total: number; failed: number };
+  runs: { total: number; today: number; running: number };
+  registrationEnabled: boolean;
+  today: string;
+  recentAudit: AdminAuditEntry[];
+}
+
+export interface AdminAuditEntry {
+  id: number;
+  userId: string | null;
+  userEmail: string | null;
+  userDisplayName: string | null;
+  action: string;
+  detail: string | null;
+  createdAt: string;
+}
+
+export interface AdminUserDetail {
+  user: PublicUser;
+  accounts: DataAccountSummary[];
+  roles: RoleView[];
+  runs: RunSummary[];
+}
+
+export interface AdminRoleRow extends RoleView {
+  userId: string;
+  userEmail: string | null;
+  userDisplayName: string | null;
+}
+
+export interface AdminRunRow extends RunSummary {
+  userId: string;
+  userEmail: string | null;
+  userDisplayName: string | null;
+}
+
+export interface AdminRunDetailResponse {
+  run: RunSummary;
+  user: { id: string; email: string | null; displayName: string | null };
+  items: RunDetailItem[];
 }

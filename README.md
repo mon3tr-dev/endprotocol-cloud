@@ -16,6 +16,9 @@ EndProtocol 官方云签到服务：基于 Cloudflare Workers + D1 + R2 的可�
 - **数据同步**：EndProtocol 客户端登录后自动比较本地与云端账号；存在差异时可选择覆盖云端或覆盖本地。
 - **总览与历史**：今日任务、最近运行、逐角色结果、签到历史与详情；可单独控制每个角色的云端签到开关。
 - **数据可视化**：总览与「数据分析」页基于 Apache ECharts 展示 14/30/60 日签到趋势、任务状态分布、角色状态、35 天签到日历热力图、任务耗时与失败原因排行，支持导出任务 CSV。
+- **游戏数据复现**：「游戏数据」页通过云端凭据实时拉取并缓存（R2，5 分钟）森空岛数据——终末地角色详情（技能/天赋/武器/装备）、干员列表、帝江号舱室与派驻干员、地区建设与据点库存、成就奖章；明日方舟玩家信息、干员列表与详情、基建（控制中枢/发电站/贸易站/制造站/宿舍/会客室/办公室/训练室）、日程与活动进度。
+- **管理员后台**：「管理后台」页仅管理员可见，可查看全站总览、监管全部用户的角色与签到记录、封禁/解封账号（封禁立即失效全部会话并排除定时签到）、永久删除账号、开关新账号注册、检索管理员操作审计日志。
+- **签到链路优化**：每个签到任务（及每轮定时 tick、每次游戏数据请求）只获取一次设备指纹 dId 并在角色间复用；云端签到只依赖 `cred`（`token` 缺失时可尝试用 `hytoken` 刷新），不再要求 `device_token`。
 - **自托管**：没有绑定官方实例；部署到自己的 Cloudflare 账户后，可在 EndProtocol 客户端「云端签到」页将服务地址改为自己的域名。
 
 ## 架构
@@ -25,8 +28,8 @@ EndProtocol Client (Tauri)
         │  HTTPS + Bearer + Turnstile + X-EndProtocol-Client
         ▼
 Cloudflare Worker (src/) ── static assets ──► HeroUI Dashboard (dashboard/, /)
-        ├── D1  (DB)   : users, sessions, consent, role_index, checkin_runs/items
-        └── R2  (DATA) : users/{userId}/profile.json（账号与凭据）
+        ├── D1  (DB)   : users(含 is_admin/banned_at/ban_reason), sessions, consent, role_index, runs, run_items, audit_log, site_settings
+        └── R2  (DATA) : users/{userId}/profile.json（账号与凭据）、users/{userId}/gamedata/*.json（游戏数据缓存）
 Cron Triggers: 0 0 * * * (UTC = 08:00 UTC+8) / 0 8 * * * (UTC = 16:00 UTC+8)
 ```
 
@@ -34,7 +37,7 @@ Cron Triggers: 0 0 * * * (UTC = 08:00 UTC+8) / 0 8 * * * (UTC = 16:00 UTC+8)
 
 ```
 src/             Worker API、认证、Turnstile、角色索引、签到与定时任务
-migrations/      D1 迁移（0001_init.sql）
+migrations/      D1 迁移（0001_init.sql、0002_admin_and_settings.sql）
 test/            Vitest 单元测试
 dashboard/       React 19 + HeroUI v2 + Tailwind CSS + Apache ECharts + Vite 管理面板（构建产物由 Worker 静态托管）
 API.md           REST API 指南（认证、错误码、示例、自托管）
@@ -117,6 +120,17 @@ npm run db:migrate:remote
 npm run db:migrate:local
 ```
 
+#### 设置管理员
+
+迁移 `0002_admin_and_settings.sql` 会为 `users` 增加 `is_admin`、`banned_at`、`ban_reason` 字段并创建 `site_settings` 表。部署后把指定账户设为管理员（替换邮箱）：
+
+```bash
+npx wrangler d1 execute endprotocol-cloud-db --remote \
+  --command "UPDATE users SET is_admin = 1 WHERE email = 'admin@example.com'"
+```
+
+本地开发把 `--remote` 换成 `--local`（或加 `--local`）。管理员登录后侧边栏出现「管理后台」入口，可管理用户与注册开关；管理员账号不能被封禁或删除，也不能删除自己。
+
 ### 5. 配置 Turnstile
 
 1. 打开 Cloudflare Dashboard → **Turnstile** → **Add widget**。
@@ -187,7 +201,8 @@ npm run build           # 构建 Dashboard + wrangler dry-run（不部署）
 - **仅客户端上传**：`PUT /api/v1/data` 校验 `X-EndProtocol-Client: endprotocol`；缺少或值不匹配返回 `403 CLIENT_UPLOAD_REQUIRED`。Dashboard 的 Data 页为只读，没有上传表单。
 - **人机验证**：启用 Turnstile 后，注册/登录缺少 token 返回 `400 TURNSTILE_REQUIRED`，校验失败返回 `403 TURNSTILE_FAILED`，验证服务异常返回 `503 TURNSTILE_UNAVAILABLE`。
 - **数据隔离**：所有资源按登录用户隔离；会话 token 服务端仅保存 SHA-256 摘要。
-- **凭据存储**：上传的账号/角色凭据位于 R2 `users/{userId}/profile.json`；D1 只保存账户、索引与签到元数据。
+- **凭据存储**：上传的账号/角色凭据位于 R2 `users/{userId}/profile.json`；D1 只保存账户、索引与签到元数据。游戏数据缓存位于 R2 `users/{userId}/gamedata/{roleKey}.json`（5 分钟 TTL，仅本人可读）。
+- **管理员权限**：`/api/v1/admin/*` 全部要求 `is_admin = 1`，否则返回 `403 FORBIDDEN`；封禁用户无法登录或调用需要认证的接口（`403 ACCOUNT_BANNED`），其会话会被清空且不再参与定时签到；关闭注册后 `POST /api/v1/auth/register` 返回 `403 REGISTRATION_DISABLED`，已有账号登录与签到不受影响；管理操作写入 `audit_log`。
 
 ## API
 
@@ -209,6 +224,13 @@ npm run build           # 构建 Dashboard + wrangler dry-run（不部署）
 | GET/PATCH | `/api/v1/roles`、`/api/v1/roles/{key}` | 角色列表与云端签到开关 |
 | POST | `/api/v1/checkins` | 已禁用：手动签到返回 `405 MANUAL_CHECKIN_DISABLED` |
 | GET | `/api/v1/checkins`、`/api/v1/checkins/{runId}` | 签到历史与逐角色详情 |
+| GET | `/api/v1/game-data/roles` | 当前用户可展示的角色列表（含凭据状态） |
+| GET | `/api/v1/game-data/{roleKey}` | 拉取角色游戏数据（终末地 card/detail、明日方舟 player/info，5 分钟缓存，`?refresh=1` 强刷） |
+| GET | `/api/v1/admin/overview`、`/api/v1/admin/settings` | 管理员总览与注册开关（`PUT` 修改） |
+| GET/DELETE | `/api/v1/admin/users`、`/api/v1/admin/users/{id}` | 用户列表/详情、删除账号 |
+| POST | `/api/v1/admin/users/{id}/ban`、`/api/v1/admin/users/{id}/unban` | 封禁（可选 `{reason}`）与解封 |
+| GET | `/api/v1/admin/roles`、`/api/v1/admin/checkins`、`/api/v1/admin/checkins/{runId}` | 全站角色与签到监管 |
+| GET | `/api/v1/admin/audit` | 审计日志（按动作、用户筛选） |
 
 ## 许可
 

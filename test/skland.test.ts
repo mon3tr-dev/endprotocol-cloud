@@ -136,6 +136,47 @@ describe("executeAttendance", () => {
     if (!result.ok) expect(result.kind).toBe("bad_request");
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it("reuses the provided dId instead of resolving a fingerprint per role", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse({ code: 0, message: "OK", data: {} }),
+    ) as unknown as typeof fetch;
+    const env = makeEnv({ SKLAND_DID: undefined });
+    const result = await executeAttendance(
+      env,
+      { cred: "cred-3", token: "tok-3" },
+      { roleId: "1001", serverId: "1", game: "endfield" },
+      { fetchImpl, calculateSignImpl: () => "sig", did: "Bshared-did" },
+    );
+    expect(result.ok).toBe(true);
+    const [, init] = (fetchImpl as unknown as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(init.headers.dId).toBe("Bshared-did");
+  });
+
+  it("only requires cred and reports missing signing token clearly", async () => {
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const result = await executeAttendance(
+      makeEnv(),
+      { cred: "cred-only", token: "", hytoken: "" },
+      { roleId: "1001", serverId: "1", game: "endfield" },
+      { fetchImpl, did: "Bdid" },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.kind).toBe("session_invalid");
+      expect(result.message).toContain("token");
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+
+    const missingCred = await executeAttendance(
+      makeEnv(),
+      { cred: "", token: "", hytoken: "" },
+      { roleId: "1001", serverId: "1", game: "endfield" },
+      { fetchImpl, did: "Bdid" },
+    );
+    expect(missingCred.ok).toBe(false);
+    if (!missingCred.ok) expect(missingCred.message).toContain("cred");
+  });
 });
 
 describe("callSklandApi credential refresh", () => {

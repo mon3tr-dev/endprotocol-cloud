@@ -9,9 +9,11 @@ import {
   writeProfile,
 } from "./db";
 import { ApiError, type ErrorDetail, jsonResponse, readJsonBody, requireMethod } from "./http";
+import { getDid } from "./fingerprint";
 import { executeAttendance } from "./skland";
 import { nowIso, sanitizeMessage, shanghaiDateKey } from "./time";
 import type {
+  CheckinStatus,
   CloudAccount,
   CloudProfile,
   Env,
@@ -92,6 +94,8 @@ export interface ExecuteRunParams {
   trigger: string;
   startedAt: string;
   targets: RunTarget[];
+  /** 本次任务共享的 dId；未提供时在任务开始时获取一次。 */
+  did?: string;
 }
 
 interface RoleLookup {
@@ -170,6 +174,19 @@ export async function executeRun(env: Env, params: ExecuteRunParams): Promise<vo
     if (!profile) throw new Error("云端数据不存在，请重新上传");
     const lookup = buildRoleLookup(profile);
 
+    // 整个任务只获取一次设备指纹 dId，后续所有角色共享，不再逐角色重复请求。
+    let runDid = params.did?.trim() || "";
+    if (!runDid) {
+      try {
+        runDid = await getDid(env);
+      } catch (error) {
+        console.warn("Failed to acquire dId for run, falling back to per-call resolution", {
+          runId,
+          error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
+
     for (const target of targets) {
       const itemStarted = Date.now();
       const found = lookup.get(`${target.accountUserId}|${target.roleKey}`);
@@ -190,6 +207,7 @@ export async function executeRun(env: Env, params: ExecuteRunParams): Promise<vo
             game: target.game,
             bindingUid: role.bindingUid,
           },
+          { did: runDid || undefined },
         );
         status = result.ok ? result.outcome : "failed";
         code = result.code;
@@ -591,22 +609,27 @@ export async function handleCheckins(
   );
 }
 
-export async function handleCheckinDetail(
-  request: Request,
-  env: Env,
-  runId: string,
-): Promise<Response> {
-  requireMethod(request, ["GET"]);
-  const auth = await authenticate(request, env);
-  const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ? AND user_id = ?")
-    .bind(runId, auth.user.id)
-    .first<RunRow>();
-  if (!run) throw new ApiError(404, "RUN_NOT_FOUND", "签到记录不存在");
+export interface CheckinDetailItem {
+  roleKey: string;
+  roleId: string;
+  game: Game;
+  accountUserId: string;
+  nickname: string | null;
+  status: CheckinStatus;
+  code: number | null;
+  message: string | null;
+  durationMs: number | null;
+  finishedAt: string;
+  credentialRefreshed: boolean;
+  response: unknown;
+}
 
+/** 读取任意签到任务的逐角色结果（D1 摘要 + R2 详情），供本人与管理员接口复用。 */
+export async function loadRunItems(env: Env, run: RunRow): Promise<CheckinDetailItem[]> {
   const itemRows = await env.DB.prepare(
     "SELECT * FROM run_items WHERE run_id = ? ORDER BY finished_at ASC, role_key ASC",
   )
-    .bind(runId)
+    .bind(run.id)
     .all<RunItemRow>();
 
   const detailsByKey = new Map<string, RunDetailItem>();
@@ -624,11 +647,11 @@ export async function handleCheckinDetail(
         }
       }
     } catch (error) {
-      console.warn("Failed to read run detail from R2", { runId, error });
+      console.warn("Failed to read run detail from R2", { runId: run.id, error });
     }
   }
 
-  const items = (itemRows.results ?? []).map((row) => {
+  return (itemRows.results ?? []).map((row) => {
     const detail = detailsByKey.get(row.role_key);
     return {
       roleKey: row.role_key,
@@ -645,6 +668,21 @@ export async function handleCheckinDetail(
       response: detail?.response ?? null,
     };
   });
+}
+
+export async function handleCheckinDetail(
+  request: Request,
+  env: Env,
+  runId: string,
+): Promise<Response> {
+  requireMethod(request, ["GET"]);
+  const auth = await authenticate(request, env);
+  const run = await env.DB.prepare("SELECT * FROM runs WHERE id = ? AND user_id = ?")
+    .bind(runId, auth.user.id)
+    .first<RunRow>();
+  if (!run) throw new ApiError(404, "RUN_NOT_FOUND", "签到记录不存在");
+
+  const items = await loadRunItems(env, run);
 
   return jsonResponse({
     run: runSummary(run),

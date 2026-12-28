@@ -144,10 +144,11 @@ export function parseUploadPayload(body: Record<string, unknown>): ParsedUpload 
       const hytoken = cleanString(rawAccount.hytoken, `${prefix}.hytoken`, details, {
         max: 8192,
       });
-      if ((!cred || !token) && !hytoken) {
+      // 云端签到只依赖 cred（token 为签名密钥，缺失时可由 hytoken 刷新）；不再要求 device_token。
+      if (!cred && !hytoken) {
         details.push({
           field: prefix,
-          message: "cred/token 与 hytoken 不能同时为空",
+          message: "cred 与 hytoken 不能同时为空",
         });
       }
 

@@ -5,6 +5,7 @@ import {
   handleMe,
   handleRegister,
 } from "./auth";
+import { handleAdmin } from "./admin";
 import {
   handleCheckinDetail,
   handleCheckins,
@@ -13,7 +14,9 @@ import {
   SERVICE_NAME,
   SERVICE_VERSION,
   getRequiredConsentVersion,
+  isRegistrationEnabled,
 } from "./db";
+import { handleGameDataDetail, handleGameDataRoles } from "./gamedata";
 import {
   ApiError,
   applyCors,
@@ -35,13 +38,16 @@ import {
 } from "./time";
 import type { Env } from "./types";
 
-function healthPayload(env: Env): Record<string, unknown> {
+async function healthPayload(env: Env): Promise<Record<string, unknown>> {
   return {
     status: "ok",
     service: SERVICE_NAME,
     version: SERVICE_VERSION,
     time: nowIso(),
     consentVersion: getRequiredConsentVersion(env),
+    registration: {
+      enabled: await isRegistrationEnabled(env),
+    },
     turnstile: turnstilePublicConfig(env),
     upload: {
       clientOnly: true,
@@ -87,7 +93,7 @@ async function routeApi(
     if (request.method !== "GET") {
       throw new ApiError(405, "METHOD_NOT_ALLOWED", `Method ${request.method} is not allowed`);
     }
-    return jsonResponse(healthPayload(env));
+    return jsonResponse(await healthPayload(env));
   }
 
   if (parts.length === 2 && parts[0] === "auth") {
@@ -123,6 +129,19 @@ async function routeApi(
   if (parts[0] === "checkins") {
     if (parts.length === 1) return handleCheckins(request, env, ctx);
     if (parts.length === 2) return handleCheckinDetail(request, env, parts[1]);
+  }
+
+  if (parts[0] === "game-data") {
+    if (parts.length === 2 && parts[1] === "roles") {
+      return handleGameDataRoles(request, env);
+    }
+    if (parts.length === 2) {
+      return handleGameDataDetail(request, env, parts[1]);
+    }
+  }
+
+  if (parts[0] === "admin") {
+    return handleAdmin(request, env, parts.slice(1), url);
   }
 
   throw new ApiError(404, "NOT_FOUND", "API 路径不存在");

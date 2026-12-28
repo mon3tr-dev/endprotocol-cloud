@@ -122,22 +122,32 @@ Authorization: Bearer <token>
 | 401 | `SESSION_INVALID` | Token 不存在、已过期或已登出 |
 | 401 | `INVALID_CREDENTIALS` | 登录邮箱或密码错误 |
 | 401 | `INVALID_PASSWORD` | 修改密码/删除账户时当前密码不正确 |
-| 403 | `FORBIDDEN`（OpenAPI 占位） | 预留的权限错误响应；当前所有资源按登录用户隔离，实现不会主动返回 |
-| 404 | `NOT_FOUND` | API 路径不存在 |
-| 404 | `ROLE_NOT_FOUND` | `PATCH /roles/{roleKey}` 找不到角色 |
+| 403 | `FORBIDDEN` | 调用 `/api/v1/admin/*` 但当前用户不是管理员（`is_admin = 0`） |
+| 403 | `ACCOUNT_BANNED` | 账号已被管理员封禁：登录或使用有效会话访问受保护接口时返回，`error` 含封禁原因（如有） |
+| 403 | `REGISTRATION_DISABLED` | 管理员已关闭新账号注册，`POST /api/v1/auth/register` 返回 |
+| 404 | `NOT_FOUND` | API 路径不存在（含未匹配的 `/api/v1/admin/*` 子路径） |
+| 404 | `ROLE_NOT_FOUND` | `PATCH /roles/{roleKey}` 或 `GET /game-data/{roleKey}` 找不到角色 |
 | 404 | `RUN_NOT_FOUND` | 签到任务不存在或不属于当前用户 |
+| 404 | `USER_NOT_FOUND` | 管理员操作的用户不存在 |
+| 400 | `CANNOT_MODIFY_SELF` | 管理员尝试封禁自己 |
+| 400 | `CANNOT_BAN_ADMIN` | 管理员尝试封禁另一个管理员账号 |
+| 400 | `CANNOT_DELETE_SELF` | 管理员尝试删除自己 |
+| 400 | `CANNOT_DELETE_ADMIN` | 管理员尝试删除管理员账号 |
 | 405 | `METHOD_NOT_ALLOWED` | 路径存在但 HTTP 方法不支持 |
 | 409 | `EMAIL_TAKEN` | 注册邮箱已存在 |
 | 405 | `MANUAL_CHECKIN_DISABLED` | 手动签到已禁用，`POST /api/v1/checkins` 返回 405 |
 | 409 | `RUN_IN_PROGRESS` | 已有签到任务正在运行（`details[0].message` 为进行中的 `runId`） |
 | 409 | `AMBIGUOUS_ROLE` | `PATCH /roles/{id}` 只传 `roleId` 时匹配到多个游戏角色，需改用 `game:roleId` |
+| 409 | `DATA_NOT_UPLOADED` | 游戏数据请求时云端尚无 profile 文件 |
+| 409 | `CREDENTIAL_MISSING` | 云端 profile 缺少对应账号/角色、`cred`、签名 `token` 或明日方舟绑定 UID |
 | 413 | `PAYLOAD_TOO_LARGE` | 请求体超过上限（默认 1 MB；`PATCH /roles/{key}` 16 KB） |
 | 429 | `RATE_LIMITED`（OpenAPI 占位） | 预留的限流响应；当前未启用，OpenAPI 带 `Retry-After` 头声明 |
 | 500 | `DATA_CORRUPTED` | 云端 R2 配置文件无法读取或解析 |
+| 502 | `GAME_DATA_UPSTREAM_ERROR` | 森空岛上游接口请求失败或返回空数据（`details[0].message` 为失败类别） |
 | 503 | `TURNSTILE_UNAVAILABLE` | 调用 Cloudflare Turnstile siteverify 失败或网络异常 |
 | 500 | `INTERNAL_ERROR` | 未捕获的服务端错误 |
 
-> 403 / 429 是 OpenAPI 的标准预留错误响应，当前 Worker 未实现 RBAC 与限流，不会主动返回。
+> 429 是 OpenAPI 的标准预留错误响应，当前未实现限流，不会主动返回。
 
 ---
 
@@ -164,8 +174,20 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/checkins` | 是 | 签到任务历史（筛选/分页） |
 | `POST` | `/api/v1/checkins` | 是 | 已禁用：手动签到返回 `405 MANUAL_CHECKIN_DISABLED` |
 | `GET` | `/api/v1/checkins/{runId}` | 是 | 查询签到任务及逐角色结果 |
+| `GET` | `/api/v1/game-data/roles` | 是 | 当前用户角色列表与凭据状态 |
+| `GET` | `/api/v1/game-data/{roleKey}` | 是 | 拉取角色游戏数据（5 分钟 R2 缓存，`?refresh=1` 强刷） |
+| `GET` | `/api/v1/admin`、`/api/v1/admin/overview` | 管理员 | 全站统计与最近审计事件 |
+| `GET`/`PUT` | `/api/v1/admin/settings` | 管理员 | 读取/修改注册开关 `{registrationEnabled}` |
+| `GET` | `/api/v1/admin/users` | 管理员 | 用户列表（`search`/`status`/分页） |
+| `GET`/`DELETE` | `/api/v1/admin/users/{userId}` | 管理员 | 用户详情（账号摘要、角色、最近任务）/ 永久删除 |
+| `POST` | `/api/v1/admin/users/{userId}/ban` | 管理员 | 封禁用户（body 可选 `{reason}` ≤200） |
+| `POST` | `/api/v1/admin/users/{userId}/unban` | 管理员 | 解封用户 |
+| `GET` | `/api/v1/admin/roles` | 管理员 | 全站角色监管（`userId`/`game`/`status`/`search`） |
+| `GET` | `/api/v1/admin/checkins` | 管理员 | 全站签到任务（`userId`/`kind`/`status`） |
+| `GET` | `/api/v1/admin/checkins/{runId}` | 管理员 | 任意用户的签到任务详情 |
+| `GET` | `/api/v1/admin/audit` | 管理员 | 审计日志（`action` 模糊、`userId`、分页） |
 
-所有路径支持 `OPTIONS` 预检（返回 `204`）。
+所有路径支持 `OPTIONS` 预检（返回 `204`）。`/api/v1/admin/*` 均需登录且 `users.is_admin = 1`，否则 `403 FORBIDDEN`。
 
 ---
 
@@ -192,6 +214,9 @@ Authorization: Bearer <token>
   "version": "1.0.0",
   "time": "2026-12-27T14:23:32.685Z",
   "consentVersion": "2026-12-27",
+  "registration": {
+    "enabled": true
+  },
   "turnstile": {
     "enabled": true,
     "siteKey": "0x4AAAAAA..."
@@ -246,13 +271,19 @@ Authorization: Bearer <token>
     "dataRevision": 0,
     "accountCount": 0,
     "roleCount": 0,
+    "isAdmin": false,
+    "banned": false,
+    "bannedAt": null,
+    "banReason": null,
     "createdAt": "2026-12-27T14:20:36.747Z",
     "updatedAt": "2026-12-27T14:20:36.747Z"
   }
 }
 ```
 
-错误：`400 VALIDATION_ERROR`、`400 TURNSTILE_REQUIRED`、`403 TURNSTILE_FAILED`、`409 EMAIL_TAKEN`、`503 TURNSTILE_UNAVAILABLE`。
+`PublicUser` 含 `isAdmin`、`banned`、`bannedAt`、`banReason` 字段（注册用户默认非管理员、未封禁）。
+
+错误：`400 VALIDATION_ERROR`、`400 TURNSTILE_REQUIRED`、`403 REGISTRATION_DISABLED`（管理员关闭注册）、`403 TURNSTILE_FAILED`、`409 EMAIL_TAKEN`、`503 TURNSTILE_UNAVAILABLE`。
 
 #### `POST /api/v1/auth/login`
 
@@ -264,7 +295,7 @@ Authorization: Bearer <token>
 | `password` | string | 是 | 账户密码 |
 | `turnstileToken` | string | 条件 | 服务端 `turnstile.enabled = true` 时必填；`action` 为 `login` |
 
-响应 `200` 与注册的会话结构相同。错误：`400 VALIDATION_ERROR`、`400 TURNSTILE_REQUIRED`、`401 INVALID_CREDENTIALS`、`403 TURNSTILE_FAILED`、`503 TURNSTILE_UNAVAILABLE`。未知邮箱也会执行一次哑密码校验以降低时序差异。
+响应 `200` 与注册的会话结构相同。错误：`400 VALIDATION_ERROR`、`400 TURNSTILE_REQUIRED`、`401 INVALID_CREDENTIALS`、`403 TURNSTILE_FAILED`、`403 ACCOUNT_BANNED`、`503 TURNSTILE_UNAVAILABLE`。未知邮箱也会执行一次哑密码校验以降低时序差异。
 
 #### `POST /api/v1/auth/logout`
 
@@ -385,9 +416,9 @@ Authorization: Bearer <token>
 | --- | --- | --- | --- |
 | `userId` | string | 是 | 1–128 字符，所有账号间唯一 |
 | `nickname` | string | 否 | ≤ 80 字符 |
-| `cred` | string | 条件 | ≤ 8192 字符；`cred`+`token` 与 `hytoken` 不能同时全空 |
-| `token` | string | 条件 | ≤ 8192 字符 |
-| `hytoken` | string | 条件 | ≤ 8192 字符；仅提供 `hytoken` 时首次签到前会自动换取 `cred`/`token` |
+| `cred` | string | 条件 | ≤ 8192 字符；`cred` 与 `hytoken` 不能同时为空（云端签到只依赖 `cred`，不再要求 `device_token`） |
+| `token` | string | 否 | ≤ 8192 字符；签名密钥，缺失时若有 `hytoken` 会自动刷新 |
+| `hytoken` | string | 条件 | ≤ 8192 字符；`cred`/`token` 缺失时用于换取新凭据 |
 | `roles` | object[] | 否 | 每账号最多 200 个；缺省视为空数组 |
 
 角色对象：
@@ -746,6 +777,131 @@ Authorization: Bearer <token>
 
 ---
 
+### 3.8 游戏数据
+
+用于网页端复现 EndProtocol 客户端的数据展示。所有接口都需要登录，仅返回当前用户自己的角色与缓存；凭据不会返回给前端。
+
+#### `GET /api/v1/game-data/roles`
+
+返回 `role_index` 中的角色以及对应账号凭据是否可用：
+
+```json
+{
+  "data": [
+    {
+      "key": "endfield:1001",
+      "roleId": "1001",
+      "game": "endfield",
+      "serverId": "1",
+      "nickname": "管理员",
+      "level": 80,
+      "accountUserId": "acc_main",
+      "credentialStatus": "ready"
+    }
+  ],
+  "meta": { "total": 1, "hasProfile": true }
+}
+```
+
+`credentialStatus`：`ready`（有 `cred` 与 `token`）、`refreshable`（有 `hytoken` 可刷新）、`missing`（云端 profile 缺少该账号或凭据）。
+
+#### `GET /api/v1/game-data/{roleKey}`
+
+按 `roleKey`（如 `endfield:1001`、`arknights:3001`，需 URL 编码冒号可选）拉取游戏数据。
+
+- 先读 R2 缓存 `users/{userId}/gamedata/{sanitized}.json`，5 分钟内直接返回 `cached: true`；`?refresh=1` 跳过缓存强制重新拉取。
+- 缓存未命中时取一次设备指纹 `dId`（整个请求只取一次）并调用上游：
+  - 终末地：`GET /api/v1/game/endfield/card/detail?roleId={roleId}&serverId={serverId}&userId={account.userId}`，`data` 为 `{ "detail": { base, chars, spaceShip, domain, achieve, dungeon, bpSystem, dailyMission, weeklyMission, currentTs, … } }`；
+  - 明日方舟：`GET /api/v1/game/player/info?uid={bindingUid}`，`data` 为 `{ status, chars, charInfoMap, routine, campaign, recruit, tower, building, activity, currentTs, … }`。
+- 若上游调用过程中用 `hytoken` 刷新了凭据，会把新凭据写回 R2 `profile.json`。
+- 拉取结果写入 R2 缓存并返回：
+
+```json
+{
+  "role": {
+    "key": "endfield:1001",
+    "roleId": "1001",
+    "game": "endfield",
+    "serverId": "1",
+    "nickname": "管理员",
+    "level": 80,
+    "accountUserId": "acc_main"
+  },
+  "fetchedAt": "2026-12-28T15:57:59.087Z",
+  "cached": false,
+  "data": { "detail": { "base": {}, "chars": [] } }
+}
+```
+
+错误：`404 ROLE_NOT_FOUND`（角色不在当前用户的 `role_index`）、`409 DATA_NOT_UPLOADED`（R2 无 profile）、`409 CREDENTIAL_MISSING`（缺少账号/角色、`cred`、签名 `token` 或明日方舟 `bindingUid`）、`500 DATA_CORRUPTED`、`502 GAME_DATA_UPSTREAM_ERROR`（上游失败或返回空数据，`details[0].message` 为失败类别）。
+
+---
+
+### 3.9 管理员后台
+
+以下接口均要求 `users.is_admin = 1`，否则 `403 FORBIDDEN`；被封禁的管理员也无法通过认证。管理员不能封禁/删除自己，也不能封禁/删除其他管理员。管理操作写入 `audit_log`（`user_id` 为操作管理员，`detail` 为 JSON 字符串）。
+
+#### `GET /api/v1/admin` 或 `GET /api/v1/admin/overview`
+
+```json
+{
+  "users": { "total": 1, "active": 1, "banned": 0, "admins": 1 },
+  "roles": { "total": 14, "failed": 2 },
+  "runs": { "total": 32, "today": 2, "running": 0 },
+  "registrationEnabled": true,
+  "today": "2026-12-28",
+  "recentAudit": [
+    {
+      "id": 12,
+      "userId": "usr_…",
+      "userEmail": "admin@example.com",
+      "userDisplayName": "管理员",
+      "action": "admin.settings.update",
+      "detail": "{\"registrationEnabled\":false}",
+      "createdAt": "2026-12-28T15:58:57.587Z"
+    }
+  ]
+}
+```
+
+#### `GET /api/v1/admin/settings` · `PUT|PATCH /api/v1/admin/settings`
+
+`GET` 返回 `{ "registrationEnabled": true }`。`PUT`/`PATCH` 请求体 `{ "registrationEnabled": boolean }`（缺失或非布尔返回 `400 VALIDATION_ERROR`），写入 `site_settings` 表并记录审计 `admin.settings.update`；关闭后 `POST /api/v1/auth/register` 返回 `403 REGISTRATION_DISABLED`，`/api/v1/health` 的 `registration.enabled` 变为 `false`，现有账号登录与签到不受影响。
+
+#### `GET /api/v1/admin/users`
+
+查询参数：`limit`（默认 20，最大 100）、`offset`、`status`（`active` / `inactive` / `banned` / `admin`）、`search`（≤100，匹配邮箱、显示名或用户 ID）。返回 `Paginated<PublicUser>`（含 `isAdmin`、`banned`、`bannedAt`、`banReason`）。
+
+#### `GET /api/v1/admin/users/{userId}`
+
+返回 `{ user: PublicUser, accounts: DataAccountSummary[], roles: RoleView[], runs: RunSummary[] }`（最近 10 条签到任务）。用户不存在返回 `404 USER_NOT_FOUND`。
+
+#### `POST /api/v1/admin/users/{userId}/ban`
+
+请求体可选 `{ "reason": "≤200 字符" }`（空 body 也允许）。将 `banned_at` 设为当前时间、`ban_reason` 记录原因、删除该用户全部 `sessions`，记录审计 `admin.user.ban`。响应 `200`：`{ "user": PublicUser }`。被封禁用户登录返回 `403 ACCOUNT_BANNED`，已有会话立即失效，且不再被定时签到选中。错误：`404 USER_NOT_FOUND`、`400 CANNOT_MODIFY_SELF`、`400 CANNOT_BAN_ADMIN`、`400 VALIDATION_ERROR`。
+
+#### `POST /api/v1/admin/users/{userId}/unban`
+
+清空 `banned_at`/`ban_reason`，记录审计 `admin.user.unban`，响应 `200`：`{ "user": PublicUser }`。
+
+#### `DELETE /api/v1/admin/users/{userId}`
+
+永久删除账号及其全部数据：R2 前缀 `users/{userId}/`（profile 与游戏数据缓存）与 D1 `run_items`、`runs`、`role_index`、`sessions`、`audit_log`、`users`。记录审计 `admin.user.delete`（在删除后写入，保留操作者信息）。响应 `204`。错误：`404 USER_NOT_FOUND`、`400 CANNOT_DELETE_SELF`、`400 CANNOT_DELETE_ADMIN`。
+
+#### `GET /api/v1/admin/roles`
+
+查询参数：`userId`、`game`、`status`、`search`（≤100）、`limit`（默认 50，最大 200）、`offset`。返回 `Paginated<RoleView & { userId, userEmail, userDisplayName }>`。
+
+#### `GET /api/v1/admin/checkins` · `GET /api/v1/admin/checkins/{runId}`
+
+列表支持 `userId`、`kind`、`status`、`limit`（默认 20，最大 100）、`offset`，返回 `Paginated<RunSummary & { userId, userEmail, userDisplayName }>`。详情返回 `{ run, user: { id, email, displayName }, items }`，可查询任意用户的任务。
+
+#### `GET /api/v1/admin/audit`
+
+查询参数：`action`（模糊匹配）、`userId`、`limit`（默认 50，最大 200）、`offset`。返回 `Paginated<{ id, userId, userEmail, userDisplayName, action, detail, createdAt }>`（用户字段通过 LEFT JOIN `users` 得到）。
+
+---
+
 ## 4. 签到实现说明
 
 云端签到逻辑移植自桌面端 Rust 实现（`src-tauri/src/services/skland_service.rs`、`arknights_service.rs`、`utils/api_health.rs`）。
@@ -768,6 +924,8 @@ sign       = md5_hex( hmac_sha256_hex(token, path + signInput + ts + headerJson)
 
 - `ts` 为秒级 Unix 时间戳；`signInput` 为 POST 请求体原文（GET 时为 query）。
 - 设备指纹 `dId`（`"B" + deviceId`）优先使用环境变量 `SKLAND_DID`，否则从 R2 `system/did.json` / 隔离内存缓存读取，缓存缺失时向数美 `deviceprofile/v4` 生成并回写；指纹请求地址可通过 `FINGERPRINT_URL` 覆盖。
+- **每个任务只取一次 dId**：一次签到任务（`executeRun`）开始时获取一个 dId 并在所有角色间复用；定时 tick（`runScheduledTick`）获取一次后传给并发执行的所有任务；每次游戏数据请求也只获取一次。仅当上游返回签名类/时钟偏差错误时才轮换一次 dId 重试。
+- **仅依赖 `cred`**：签到不再要求 `device_token`（客户端上传本来也不包含该字段）。缺少 `cred` 且无 `hytoken` 时返回“缺少 cred，且没有可用的 hytoken”；缺少签名 `token` 且无 `hytoken` 时返回“缺少签名 token，且没有可用的 hytoken 刷新”。
 
 ### 4.2 响应判定与重试
 
@@ -857,6 +1015,8 @@ Dashboard 位于 `dashboard/`，使用 React 19 + HeroUI v2（Tailwind CSS 3 + f
 | `/runs` | 签到记录 | 按类型/状态筛选、分页、打开任务详情抽屉（自动轮询、逐角色结果、展开上游响应） |
 | `/analytics` | 数据分析 | 14/30/60 日趋势、任务状态分布、35 天签到日历热力图、任务耗时、各游戏/账号角色分布、失败原因排行、洞察提示、导出 CSV |
 | `/data` | 云端数据 | 只读查看脱敏摘要、同意状态、撤回同意并清除云端数据；不支持网站上传或粘贴凭据 |
+| `/gamedata` | 游戏数据 | 选择角色后展示终末地（角色/武器/技能/天赋/帝江号/地区建设/奖章）或明日方舟（干员/基建/日程/活动）数据；支持 5 分钟缓存与手动强制刷新 |
+| `/admin` | 管理后台 | 仅管理员可见：总览、注册开关、用户搜索/封禁/解封/删除与详情、全站角色与签到监管、审计日志 |
 | `/settings` | 设置 | 修改显示名称、云端签到开关、修改密码、深色/浅色主题切换、删除账户 |
 
 实现要点：
@@ -867,6 +1027,8 @@ Dashboard 位于 `dashboard/`，使用 React 19 + HeroUI v2（Tailwind CSS 3 + f
 - 覆盖空状态、骨架加载、错误重试、最后更新时间提示与 Toast 反馈；表格/卡片双视图、分页与筛选。
 - 响应头由 `dashboard/public/_headers` 定义（CSP 允许 `challenges.cloudflare.com`、`X-Frame-Options`、`Referrer-Policy` 等）。
 - 网站不提供账号数据上传入口；`PUT /data` 只由 EndProtocol 桌面客户端携带 `X-EndProtocol-Client` 头发起。
+- 「游戏数据」与「管理后台」入口按权限显示：非管理员访问 `/admin` 会被重定向回首页；游戏数据页只调用 `/api/v1/game-data/*`，不会在浏览器接触明文凭据。
+- 登录/注册页会读取 `/api/v1/health` 的 `registration.enabled`：注册关闭时隐藏注册 Tab 并展示提示。
 
 ---
 
@@ -918,7 +1080,13 @@ npm run db:migrate:remote
 npm run dashboard:build
 npx wrangler secret put TURNSTILE_SECRET_KEY
 npx wrangler deploy
+
+# 迁移 0002 后把指定账户设为管理员
+npx wrangler d1 execute endprotocol-cloud-db --remote \
+  --command "UPDATE users SET is_admin = 1 WHERE email = 'admin@example.com'"
 ```
+
+D1 迁移：`0001_init.sql` 初始化基础表；`0002_admin_and_settings.sql` 为 `users` 增加 `is_admin`、`banned_at`、`ban_reason`（及 `idx_users_banned`），并创建 `site_settings` 表（默认 `registration_enabled = '1'`）。
 
 资源配置位于本地 `wrangler.jsonc`（已 gitignore，模板为 `wrangler.example.jsonc`）：
 
@@ -943,3 +1111,8 @@ npx wrangler deploy
 - 同意版本变更时可通过修改 `CONSENT_VERSION` 强制所有用户重新确认后再上传；旧数据仍可通过 `DELETE /data` 撤回。
 - 单账号上传限制：≤ 50 账号、≤ 200 角色（总/单账号）、字段长度与数值范围见 §3.4。
 - 同一用户同时只运行一个签到任务；手动签到已禁用，签到仅由每日 Cron 触发。
+- 管理员权限由 `users.is_admin` 控制，只能通过 D1 SQL 授予（无自助提权接口）；`/api/v1/admin/*` 全部经 `requireAdmin` 校验。
+- 封禁立即删除该用户全部会话并使其登录返回 `403 ACCOUNT_BANNED`；定时任务查询候选用户时排除 `banned_at IS NOT NULL`。管理员不能被封禁或删除，也不能删除自己。
+- 新账号注册开关存于 `site_settings.registration_enabled`，读取异常时回退为开放；关闭后仅影响 `POST /auth/register`。
+- 游戏数据缓存位于 R2 `users/{userId}/gamedata/`，按用户隔离，TTL 5 分钟，仅在用户本人请求时读取。
+- 删除账号（用户自助或管理员）都会清理 R2 前缀与全部关联 D1 记录。

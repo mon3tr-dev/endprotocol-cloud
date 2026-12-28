@@ -120,6 +120,13 @@ export function AuthPage() {
 
   const turnstile = health?.turnstile;
   const turnstileEnabled = Boolean(turnstile?.enabled && turnstile.siteKey);
+  const registrationEnabled = health?.registration?.enabled !== false;
+
+  useEffect(() => {
+    if (health && health.registration?.enabled === false && mode === "register") {
+      setMode("login");
+    }
+  }, [health, mode]);
 
   if (user) return <Navigate to="/" replace />;
 
@@ -295,8 +302,14 @@ export function AuthPage() {
                 }}
               >
                 <Tab key="login" title="登录" />
-                <Tab key="register" title="注册账户" />
+                {registrationEnabled ? <Tab key="register" title="注册账户" /> : null}
               </Tabs>
+
+              {!registrationEnabled ? (
+                <div className="-mt-2 mb-4 rounded-xl border border-amber-500/25 bg-amber-500/[0.07] px-3 py-2 text-[11px] leading-5 text-amber-700 dark:text-amber-300">
+                  当前已停止新账号注册，仅支持已有账号登录。如需注册请联系管理员。
+                </div>
+              ) : null}
 
               <form onSubmit={handleSubmit} noValidate className="space-y-4">
                 {error ? (

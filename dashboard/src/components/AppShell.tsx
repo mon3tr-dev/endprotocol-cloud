@@ -3,12 +3,14 @@ import {
   Activity,
   ChartNoAxesCombined,
   CloudUpload,
+  Gamepad2,
   History,
   LayoutDashboard,
   LogOut,
   Menu,
   Moon,
   Settings,
+  ShieldCheck,
   Sun,
   UsersRound,
   type LucideIcon,
@@ -25,22 +27,31 @@ interface NavItem {
   path: string;
   icon: LucideIcon;
   description: string;
+  adminOnly?: boolean;
 }
 
 const NAV_ITEMS: NavItem[] = [
   { label: "总览", path: "/", icon: LayoutDashboard, description: "今日签到与定时任务" },
   { label: "角色", path: "/roles", icon: UsersRound, description: "角色列表与签到开关" },
+  { label: "游戏数据", path: "/gamedata", icon: Gamepad2, description: "角色、基建、帝江号与地区数据" },
   { label: "签到记录", path: "/runs", icon: History, description: "任务历史与逐角色结果" },
   { label: "数据分析", path: "/analytics", icon: ChartNoAxesCombined, description: "趋势、分布与耗时" },
   { label: "云端数据", path: "/data", icon: CloudUpload, description: "托管状态与账号摘要" },
   { label: "设置", path: "/settings", icon: Settings, description: "资料、安全与外观" },
+  { label: "管理后台", path: "/admin", icon: ShieldCheck, description: "用户、注册开关与全站数据监管", adminOnly: true },
 ];
+
+function useNavItems(): NavItem[] {
+  const { user } = useAuth();
+  return NAV_ITEMS.filter((item) => !item.adminOnly || Boolean(user?.isAdmin));
+}
 
 function NavList({ onNavigate }: { onNavigate?: () => void }) {
   const location = useLocation();
+  const items = useNavItems();
   return (
     <nav className="flex flex-col gap-1" aria-label="主导航">
-      {NAV_ITEMS.map((item) => {
+      {items.map((item) => {
         const active =
           item.path === "/" ? location.pathname === "/" : location.pathname.startsWith(item.path);
         const Icon = item.icon;
@@ -201,7 +212,6 @@ function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
   const current = NAV_ITEMS.find((item) =>
     item.path === "/" ? location.pathname === "/" : location.pathname.startsWith(item.path),
   );
-
   return (
     <header className="topbar-glass sticky top-0 z-30 border-b hairline">
       <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">

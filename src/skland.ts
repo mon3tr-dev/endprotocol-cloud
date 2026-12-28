@@ -221,6 +221,8 @@ export interface SklandCallInput {
   cred: string;
   token: string;
   hytoken?: string;
+  /** 预先获取的 dId；同一签到任务内复用同一个 dId，避免每个角色重复请求设备指纹。 */
+  did?: string;
   extraHeaders?: Record<string, string>;
   fetchImpl?: typeof fetch;
   calculateSignImpl?: typeof calculateSign;
@@ -235,6 +237,7 @@ export async function callSklandApi(
 
   let cred = input.cred;
   let token = input.token;
+  let did = input.did?.trim() ?? "";
   let refreshedCredential = false;
   let credRefreshed = false;
   let didRotated = false;
@@ -245,24 +248,25 @@ export async function callSklandApi(
   let lastFailure: SklandCallFailure | null = null;
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    let did: string;
-    try {
-      did = await getDid(env, {
-        refresh: needDidRefresh,
-        fetchImpl: input.fetchImpl,
-      });
-      needDidRefresh = false;
-    } catch (error) {
-      return {
-        ok: false,
-        outcome: "failed",
-        code: -1,
-        message: `设备指纹获取失败: ${sanitizeMessage(describeError(error), 300)}`,
-        kind: "fingerprint",
-        cred,
-        token,
-        refreshedCredential,
-      };
+    if (!did || needDidRefresh) {
+      try {
+        did = await getDid(env, {
+          refresh: needDidRefresh,
+          fetchImpl: input.fetchImpl,
+        });
+        needDidRefresh = false;
+      } catch (error) {
+        return {
+          ok: false,
+          outcome: "failed",
+          code: -1,
+          message: `设备指纹获取失败: ${sanitizeMessage(describeError(error), 300)}`,
+          kind: "fingerprint",
+          cred,
+          token,
+          refreshedCredential,
+        };
+      }
     }
 
     const ts = Math.floor(Date.now() / 1000).toString();
@@ -501,12 +505,18 @@ export async function executeAttendance(
   env: Env,
   account: AttendanceAccountInput,
   role: AttendanceRoleInput,
-  options: { fetchImpl?: typeof fetch; calculateSignImpl?: typeof calculateSign } = {},
+  options: {
+    fetchImpl?: typeof fetch;
+    calculateSignImpl?: typeof calculateSign;
+    /** 同一签到任务共享的 dId；传入后不再为每个角色单独获取设备指纹。 */
+    did?: string;
+  } = {},
 ): Promise<SklandCallResult> {
   let cred = account.cred;
   let token = account.token;
   let refreshedCredential = false;
 
+  // 只需要 cred 作为主凭据；token 是签名密钥，缺失时尝试用 hytoken 一并刷新。
   if ((!cred || !token) && account.hytoken) {
     try {
       const refreshed = await refreshCredentialByHytoken(account.hytoken, options.fetchImpl);
@@ -526,12 +536,24 @@ export async function executeAttendance(
       };
     }
   }
-  if (!cred || !token) {
+  if (!cred) {
     return {
       ok: false,
       outcome: "failed",
       code: -1,
-      message: "缺少 cred/token，且没有可用的 hytoken",
+      message: "缺少 cred，且没有可用的 hytoken",
+      kind: "session_invalid",
+      cred,
+      token,
+      refreshedCredential,
+    };
+  }
+  if (!token) {
+    return {
+      ok: false,
+      outcome: "failed",
+      code: -1,
+      message: "缺少签名 token，且没有可用的 hytoken 刷新",
       kind: "session_invalid",
       cred,
       token,
@@ -547,6 +569,7 @@ export async function executeAttendance(
       cred,
       token,
       hytoken: account.hytoken,
+      did: options.did,
       extraHeaders: {
         "sk-game-role": `3_${role.roleId}_${role.serverId}`,
         token,
@@ -577,6 +600,7 @@ export async function executeAttendance(
     cred,
     token,
     hytoken: account.hytoken,
+    did: options.did,
     fetchImpl: options.fetchImpl,
     calculateSignImpl: options.calculateSignImpl,
   });
