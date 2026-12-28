@@ -1,6 +1,6 @@
 # EndProtocol Cloud
 
-EndProtocol 官方云签到服务：基于 Cloudflare Workers + D1 + R2 的可自托管后端与 MUI 管理面板，为 [EndProtocol](https://github.com/mon3tr-dev/endprotocol) 桌面客户端提供云端账户、同意书、加密凭据托管与每日自动签到。
+EndProtocol 官方云签到服务：基于 Cloudflare Workers + D1 + R2 的可自托管后端与 HeroUI 管理面板（Tailwind CSS + Apache ECharts），为 [EndProtocol](https://github.com/mon3tr-dev/endprotocol) 桌面客户端提供云端账户、同意书、加密凭据托管与每日自动签到。
 
 - 托管实例：<https://cloud.msk-network.cn>
 - 仓库：<https://github.com/mon3tr-dev/endprotocol-cloud>
@@ -15,6 +15,7 @@ EndProtocol 官方云签到服务：基于 Cloudflare Workers + D1 + R2 的可�
 - **云端签到**：UTC+8 每日 08:00 自动签到，16:00 仅对失败角色重试一次；仅按定时计划执行，不支持手动触发签到。
 - **数据同步**：EndProtocol 客户端登录后自动比较本地与云端账号；存在差异时可选择覆盖云端或覆盖本地。
 - **总览与历史**：今日任务、最近运行、逐角色结果、签到历史与详情；可单独控制每个角色的云端签到开关。
+- **数据可视化**：总览与「数据分析」页基于 Apache ECharts 展示 14/30/60 日签到趋势、任务状态分布、角色状态、35 天签到日历热力图、任务耗时与失败原因排行，支持导出任务 CSV。
 - **自托管**：没有绑定官方实例；部署到自己的 Cloudflare 账户后，可在 EndProtocol 客户端「云端签到」页将服务地址改为自己的域名。
 
 ## 架构
@@ -23,7 +24,7 @@ EndProtocol 官方云签到服务：基于 Cloudflare Workers + D1 + R2 的可�
 EndProtocol Client (Tauri)
         │  HTTPS + Bearer + Turnstile + X-EndProtocol-Client
         ▼
-Cloudflare Worker (src/) ── static assets ──► MUI Dashboard (dashboard/, /)
+Cloudflare Worker (src/) ── static assets ──► HeroUI Dashboard (dashboard/, /)
         ├── D1  (DB)   : users, sessions, consent, role_index, checkin_runs/items
         └── R2  (DATA) : users/{userId}/profile.json（账号与凭据）
 Cron Triggers: 0 0 * * * (UTC = 08:00 UTC+8) / 0 8 * * * (UTC = 16:00 UTC+8)
@@ -35,7 +36,7 @@ Cron Triggers: 0 0 * * * (UTC = 08:00 UTC+8) / 0 8 * * * (UTC = 16:00 UTC+8)
 src/             Worker API、认证、Turnstile、角色索引、签到与定时任务
 migrations/      D1 迁移（0001_init.sql）
 test/            Vitest 单元测试
-dashboard/       React 19 + MUI 7 + Vite 管理面板（构建产物由 Worker 静态托管）
+dashboard/       React 19 + HeroUI v2 + Tailwind CSS + Apache ECharts + Vite 管理面板（构建产物由 Worker 静态托管）
 API.md           REST API 指南（认证、错误码、示例、自托管）
 openapi.yaml     OpenAPI 3.0 规范
 wrangler.example.jsonc  脱敏后的 Wrangler 配置模板
@@ -51,7 +52,7 @@ wrangler.example.jsonc  脱敏后的 Wrangler 配置模板
 5. 登录后客户端会自动比较本地与云端数据；有差异时可选择覆盖云端或覆盖本地。
 6. 在角色列表中开启需要云端签到的角色。每日 UTC+8 08:00 自动签到，失败角色会在 16:00 自动重试。
 
-> 网页 Dashboard（<https://cloud.msk-network.cn>）用于查看总览、角色状态、签到历史与开关，不支持上传或修改本地凭据。
+> 网页 Dashboard（<https://cloud.msk-network.cn>）用于查看总览、角色状态、签到历史、数据分析与开关，不支持上传或修改本地凭据。
 
 ## 部署到自己的 Cloudflare 账户（自托管）
 

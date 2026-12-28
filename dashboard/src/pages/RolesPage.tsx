@@ -1,43 +1,99 @@
-import Alert from "@mui/material/Alert";
-import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
-import InputAdornment from "@mui/material/InputAdornment";
-import LinearProgress from "@mui/material/LinearProgress";
-import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
-import Snackbar from "@mui/material/Snackbar";
-import Stack from "@mui/material/Stack";
-import Switch from "@mui/material/Switch";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableContainer from "@mui/material/TableContainer";
-import TableHead from "@mui/material/TableHead";
-import TablePagination from "@mui/material/TablePagination";
-import TableRow from "@mui/material/TableRow";
-import TextField from "@mui/material/TextField";
-import Tooltip from "@mui/material/Tooltip";
-import Typography from "@mui/material/Typography";
-import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
-import SearchRoundedIcon from "@mui/icons-material/SearchRounded";
+import {
+  addToast,
+  Button,
+  ButtonGroup,
+  Input,
+  Pagination,
+  Select,
+  SelectItem,
+  Switch,
+  Table,
+  TableBody,
+  TableCell,
+  TableColumn,
+  TableHeader,
+  TableRow,
+  Tooltip,
+} from "@heroui/react";
+import {
+  CalendarClock,
+  CheckCheck,
+  CircleCheckBig,
+  CircleX,
+  Clock3,
+  LayoutGrid,
+  ListFilter,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Table2,
+  UsersRound,
+  X,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
-import { EmptyState, ErrorAlert, LastUpdated, LoadingBlock } from "../components/StateViews";
-import { StatusChip } from "../components/StatusChip";
-import { formatDateTime, gameLabels } from "../format";
-import type { Paginated, RoleView } from "../types";
+import {
+  EmptyState,
+  ErrorState,
+  GameBadge,
+  LoadingBlock,
+  PageHeader,
+  RoleAvatar,
+  StatusChip,
+} from "../components/ui";
+import {
+  formatDateTime,
+  formatRelative,
+  formatShortDateTime,
+  gameLabels,
+  roleStatusLabels,
+} from "../format";
+import type { OverviewResponse, Paginated, RoleView } from "../types";
 
-interface SnackState {
-  open: boolean;
-  message: string;
-  severity: "success" | "error" | "info" | "warning";
-}
+type RoleStatsWithGames = OverviewResponse["roles"];
 
 function roleDisplayName(row: RoleView): string {
   return row.nickname || row.roleId;
+}
+
+const SELECT_CLASSES = {
+  trigger:
+    "h-10 min-h-10 border-default-200/80 bg-default-500/[0.04] data-[hover=true]:border-primary/40",
+  value: "text-sm",
+  popoverContent: "glass-card border",
+};
+
+const PAGE_SIZES = [
+  { key: "12", label: "12 条 / 页" },
+  { key: "24", label: "24 条 / 页" },
+  { key: "48", label: "48 条 / 页" },
+  { key: "96", label: "96 条 / 页" },
+];
+
+function CompactStat({
+  label,
+  value,
+  icon: Icon,
+  tone,
+}: {
+  label: string;
+  value: number;
+  icon: typeof UsersRound;
+  tone: string;
+}) {
+  return (
+    <div className="flex items-center gap-3 rounded-xl px-2 py-1.5">
+      <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${tone}`}>
+        <Icon size={16} />
+      </span>
+      <div className="min-w-0">
+        <div className="num text-xl font-semibold leading-6 text-foreground">{value}</div>
+        <div className="truncate text-[11px] text-default-400">{label}</div>
+      </div>
+    </div>
+  );
 }
 
 export function RolesPage() {
@@ -50,30 +106,23 @@ export function RolesPage() {
   const [game, setGame] = useState(() => searchParams.get("game") ?? "");
   const [status, setStatus] = useState(() => searchParams.get("status") ?? "");
   const [cloudSign, setCloudSign] = useState(() => searchParams.get("cloudSign") ?? "");
+  const [view, setView] = useState<"table" | "grid">("table");
   const [page, setPage] = useState(0);
-  const [limit, setLimit] = useState(() =>
-    searchParams.get("limit") && Number(searchParams.get("limit")) > 0
-      ? Number(searchParams.get("limit"))
-      : 50,
-  );
+  const [limit, setLimit] = useState(24);
 
   const [data, setData] = useState<Paginated<RoleView> | null>(null);
+  const [stats, setStats] = useState<RoleStatsWithGames | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [toggling, setToggling] = useState<Set<string>>(new Set());
-  const [snack, setSnack] = useState<SnackState>({ open: false, message: "", severity: "info" });
   const searchRef = useRef<HTMLInputElement>(null);
-
-  const notify = useCallback((message: string, severity: SnackState["severity"]) => {
-    setSnack({ open: true, message, severity });
-  }, []);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedSearch(searchInput.trim());
       setPage(0);
-    }, 300);
+    }, 320);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
 
@@ -95,15 +144,19 @@ export function RolesPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const result = await api.getRoles({
-        game: game || undefined,
-        status: status || undefined,
-        cloudSign: cloudSign || undefined,
-        search: debouncedSearch || undefined,
-        limit,
-        offset: page * limit,
-      });
+      const [result, overview] = await Promise.all([
+        api.getRoles({
+          game: game || undefined,
+          status: status || undefined,
+          cloudSign: cloudSign || undefined,
+          search: debouncedSearch || undefined,
+          limit,
+          offset: page * limit,
+        }),
+        api.getOverview().catch(() => null as OverviewResponse | null),
+      ]);
       setData(result);
+      if (overview) setStats(overview.roles);
       setUpdatedAt(new Date());
       setError(null);
     } catch (err) {
@@ -142,12 +195,30 @@ export function RolesPage() {
             }
           : current,
       );
-      notify(
-        `${roleDisplayName(row)}：云端定时签到已${next ? "开启" : "关闭"}`,
-        "success",
-      );
+      setStats((current) => {
+        if (!current) return current;
+        const delta = next ? 1 : -1;
+        const byGame = { ...current.byGame };
+        byGame[row.game] = {
+          ...byGame[row.game],
+          cloudSignEnabled: Math.max(0, byGame[row.game].cloudSignEnabled + delta),
+          pendingToday: Math.max(0, byGame[row.game].pendingToday + delta),
+        };
+        return {
+          ...current,
+          cloudSignEnabled: Math.max(0, current.cloudSignEnabled + delta),
+          pendingToday: Math.max(0, current.pendingToday + delta),
+          byGame,
+        };
+      });
+      addToast({
+        title: `${roleDisplayName(row)}：云端定时签到已${next ? "开启" : "关闭"}`,
+        description: next ? "该角色将参与每日 08:00 定时签到。" : "该角色不再参与每日定时签到。",
+        color: "success",
+      });
+      if (cloudSign) void load();
     } catch (err) {
-      notify(formatApiError(err), "error");
+      addToast({ title: "操作失败", description: formatApiError(err), color: "danger" });
     } finally {
       setToggling((current) => {
         const nextSet = new Set(current);
@@ -157,7 +228,6 @@ export function RolesPage() {
     }
   };
 
-
   const rangeLabel = useMemo(() => {
     if (!data || data.meta.total === 0) return "共 0 个角色";
     const start = data.meta.offset + 1;
@@ -165,310 +235,455 @@ export function RolesPage() {
     return `第 ${start}-${end} 条 / 共 ${data.meta.total} 个角色`;
   }, [data]);
 
+  const totalPages = data ? Math.max(1, Math.ceil(data.meta.total / limit)) : 1;
+  const currentPage = Math.min(page, totalPages - 1);
+
   return (
-    <Stack spacing={2}>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        justifyContent="space-between"
-        alignItems={{ xs: "flex-start", sm: "flex-end" }}
-        spacing={1}
-      >
-        <Box>
-          <Typography variant="h1" component="h1">
-            角色
-          </Typography>
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="body2" color="text.secondary">
-              按角色控制云端定时签到并查看最近结果
-            </Typography>
-            <LastUpdated at={updatedAt} />
-          </Stack>
-        </Box>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Typography variant="caption" color="text.secondary" component="span">
-            {rangeLabel}
-          </Typography>
-          <Button
-            variant="outlined"
-            color="inherit"
-            size="small"
-            startIcon={<RefreshRoundedIcon />}
-            onClick={() => void load()}
-            disabled={loading}
-          >
-            刷新
-          </Button>
-        </Stack>
-      </Stack>
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Roles"
+        title="角色"
+        description="按角色控制云端定时签到，查看最近一次签到结果与错误信息"
+        updatedAt={updatedAt}
+        actions={
+          <>
+            <span className="hidden text-xs text-default-400 sm:inline">{rangeLabel}</span>
+            <Button
+              size="sm"
+              variant="bordered"
+              className="border-default-200/80 bg-default-500/[0.04] font-medium"
+              startContent={<RefreshCw size={14} className={loading ? "animate-spin" : ""} />}
+              isDisabled={loading}
+              onPress={() => void load()}
+            >
+              刷新
+            </Button>
+          </>
+        }
+      />
 
       {!canSign ? (
-        <Alert
-          severity="warning"
-          action={
-            <Button color="inherit" size="small" onClick={() => navigate("/data")}>
-              查看托管状态
-            </Button>
-          }
-        >
-          尚未上传云端数据或未同意托管，角色列表为空且无法签到。请在 EndProtocol 客户端中完成上传。
-        </Alert>
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.07] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="text-xs leading-5 text-amber-800 dark:text-amber-200">
+            尚未上传云端数据或未同意托管，角色列表为空且无法签到。请在 EndProtocol 客户端中完成上传。
+          </div>
+          <Button size="sm" variant="flat" color="warning" onPress={() => navigate("/data")}>
+            查看托管状态
+          </Button>
+        </div>
       ) : null}
 
-      <Paper variant="outlined" sx={{ p: 1.5 }}>
-        <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap alignItems="center">
-          <TextField
-            inputRef={searchRef}
+      {stats ? (
+        <div className="glass-card grid grid-cols-2 gap-1 rounded-2xl border p-3 sm:grid-cols-3 lg:grid-cols-6">
+          <CompactStat label="角色总数" value={stats.total} icon={UsersRound} tone="bg-slate-500/10 text-slate-600 dark:text-slate-300" />
+          <CompactStat label="已启用定时签到" value={stats.cloudSignEnabled} icon={CalendarClock} tone="bg-primary/12 text-primary" />
+          <CompactStat label="今日待签到" value={stats.pendingToday} icon={Clock3} tone="bg-amber-500/14 text-amber-600 dark:text-amber-400" />
+          <CompactStat label="最近成功" value={stats.success} icon={CircleCheckBig} tone="bg-emerald-500/12 text-emerald-600 dark:text-emerald-400" />
+          <CompactStat label="最近已签到" value={stats.alreadySigned} icon={CheckCheck} tone="bg-sky-500/12 text-sky-600 dark:text-sky-400" />
+          <CompactStat label="最近失败" value={stats.failed} icon={CircleX} tone="bg-rose-500/12 text-rose-600 dark:text-rose-400" />
+        </div>
+      ) : null}
+
+      <section className="glass-card rounded-2xl border p-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Input
+            ref={searchRef as never}
+            aria-label="搜索角色"
             placeholder="搜索角色名 / roleId / 服务器 / 账号（按 / 聚焦）"
             value={searchInput}
-            onChange={(event) => setSearchInput(event.target.value)}
-            sx={{ flex: "1 1 280px", maxWidth: { sm: 420 } }}
-            slotProps={{
-              input: {
-                startAdornment: (
-                  <InputAdornment position="start">
-                    <SearchRoundedIcon fontSize="small" />
-                  </InputAdornment>
-                ),
-              },
-              htmlInput: { "aria-label": "搜索角色" },
+            onValueChange={setSearchInput}
+            size="sm"
+            variant="bordered"
+            startContent={<Search size={15} className="text-default-400" />}
+            endContent={
+              searchInput ? (
+                <button
+                  type="button"
+                  aria-label="清空搜索"
+                  onClick={() => setSearchInput("")}
+                  className="text-default-400 transition hover:text-foreground"
+                >
+                  <X size={14} />
+                </button>
+              ) : null
+            }
+            classNames={{
+              base: "min-w-[240px] flex-1 sm:max-w-[420px]",
+              inputWrapper: "h-10 min-h-10 border-default-200/80 bg-default-500/[0.04] hover:border-primary/40 group-data-[focus=true]:border-primary",
+              input: "text-sm",
             }}
           />
-          <TextField
-            select
-            label="游戏"
-            value={game}
-            onChange={(event) => {
-              setGame(event.target.value);
+
+          <Select
+            aria-label="按游戏筛选"
+            size="sm"
+            variant="bordered"
+            className="w-[132px]"
+            classNames={SELECT_CLASSES}
+            selectedKeys={[game || "all"]}
+            onSelectionChange={(keys) => {
+              const key = Array.from(keys as Set<string>)[0] ?? "all";
+              setGame(key === "all" ? "" : key);
               setPage(0);
             }}
-            sx={{ width: 130 }}
           >
-            <MenuItem value="">全部</MenuItem>
-            <MenuItem value="endfield">{gameLabels.endfield}</MenuItem>
-            <MenuItem value="arknights">{gameLabels.arknights}</MenuItem>
-          </TextField>
-          <TextField
-            select
-            label="最近状态"
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
+            <SelectItem key="all">全部游戏</SelectItem>
+            <SelectItem key="endfield">{gameLabels.endfield}</SelectItem>
+            <SelectItem key="arknights">{gameLabels.arknights}</SelectItem>
+          </Select>
+
+          <Select
+            aria-label="按最近状态筛选"
+            size="sm"
+            variant="bordered"
+            className="w-[128px]"
+            classNames={SELECT_CLASSES}
+            selectedKeys={[status || "all"]}
+            onSelectionChange={(keys) => {
+              const key = Array.from(keys as Set<string>)[0] ?? "all";
+              setStatus(key === "all" ? "" : key);
               setPage(0);
             }}
-            sx={{ width: 140 }}
           >
-            <MenuItem value="">全部</MenuItem>
-            <MenuItem value="failed">失败</MenuItem>
-            <MenuItem value="success">成功</MenuItem>
-            <MenuItem value="already_signed">已签到</MenuItem>
-            <MenuItem value="never">未签到</MenuItem>
-          </TextField>
-          <TextField
-            select
-            label="定时签到"
-            value={cloudSign}
-            onChange={(event) => {
-              setCloudSign(event.target.value);
+            <SelectItem key="all">全部状态</SelectItem>
+            <SelectItem key="failed">{roleStatusLabels.failed}</SelectItem>
+            <SelectItem key="success">{roleStatusLabels.success}</SelectItem>
+            <SelectItem key="already_signed">{roleStatusLabels.already_signed}</SelectItem>
+            <SelectItem key="never">{roleStatusLabels.never}</SelectItem>
+          </Select>
+
+          <Select
+            aria-label="按定时签到开关筛选"
+            size="sm"
+            variant="bordered"
+            className="w-[128px]"
+            classNames={SELECT_CLASSES}
+            selectedKeys={[cloudSign || "all"]}
+            onSelectionChange={(keys) => {
+              const key = Array.from(keys as Set<string>)[0] ?? "all";
+              setCloudSign(key === "all" ? "" : key);
               setPage(0);
             }}
-            sx={{ width: 140 }}
           >
-            <MenuItem value="">全部</MenuItem>
-            <MenuItem value="true">已启用</MenuItem>
-            <MenuItem value="false">未启用</MenuItem>
-          </TextField>
-          <Button
-            variant="text"
-            color="inherit"
-            size="small"
-            onClick={clearFilters}
-            disabled={!hasActiveFilters}
-          >
-            清除筛选
-          </Button>
-        </Stack>
-      </Paper>
+            <SelectItem key="all">全部开关</SelectItem>
+            <SelectItem key="true">已启用</SelectItem>
+            <SelectItem key="false">未启用</SelectItem>
+          </Select>
+
+          {hasActiveFilters ? (
+            <Button
+              size="sm"
+              variant="light"
+              color="default"
+              startContent={<RotateCcw size={13} />}
+              onPress={clearFilters}
+            >
+              清除筛选
+            </Button>
+          ) : (
+            <span className="hidden items-center gap-1.5 text-[11px] text-default-400 xl:inline-flex">
+              <ListFilter size={13} />
+              支持按游戏、状态、开关组合筛选
+            </span>
+          )}
+
+          <div className="ml-auto">
+            <ButtonGroup size="sm" variant="flat" color="primary">
+              <Tooltip content="表格视图">
+                <Button
+                  isIconOnly
+                  aria-label="表格视图"
+                  color={view === "table" ? "primary" : "default"}
+                  variant={view === "table" ? "solid" : "flat"}
+                  onPress={() => setView("table")}
+                >
+                  <Table2 size={15} />
+                </Button>
+              </Tooltip>
+              <Tooltip content="卡片视图">
+                <Button
+                  isIconOnly
+                  aria-label="卡片视图"
+                  color={view === "grid" ? "primary" : "default"}
+                  variant={view === "grid" ? "solid" : "flat"}
+                  onPress={() => setView("grid")}
+                >
+                  <LayoutGrid size={15} />
+                </Button>
+              </Tooltip>
+            </ButtonGroup>
+          </div>
+        </div>
+      </section>
 
       {error ? (
-        <ErrorAlert
+        <ErrorState
           error={error}
           title={data ? "刷新角色列表失败" : "加载角色列表失败"}
           onRetry={() => void load()}
         />
       ) : null}
 
-      <Paper variant="outlined" sx={{ overflow: "hidden" }}>
+      <section className="glass-card overflow-hidden rounded-2xl border">
         {loading && !data ? (
-          <Box sx={{ p: 2 }}>
-            <LoadingBlock rows={6} />
-          </Box>
-        ) : (
-          <>
-            {loading ? <LinearProgress sx={{ height: 2 }} /> : null}
-            {rows.length === 0 && !error ? (
-              hasActiveFilters ? (
-                <EmptyState
-                  title="没有匹配的角色"
-                  description="尝试调整搜索关键字或筛选条件。"
-                  action={
-                    <Button variant="outlined" size="small" onClick={clearFilters}>
-                      清除筛选
-                    </Button>
-                  }
-                />
-              ) : !canSign ? (
-                <EmptyState
-                  title="还没有云端角色数据"
-                  description="请在 EndProtocol 客户端中上传账号数据并同意云端托管，完成后这里会列出所有游戏角色。"
-                  action={
-                    <Button variant="contained" size="small" onClick={() => navigate("/data")}>
-                      查看托管状态
-                    </Button>
-                  }
-                />
-              ) : (
-                <EmptyState
-                  title="没有可管理的角色"
-                  description="当前云端数据中没有角色，请在 EndProtocol 客户端中重新上传包含角色的账号数据。"
-                  action={
-                    <Button variant="outlined" size="small" onClick={() => navigate("/data")}>
-                      查看托管状态
-                    </Button>
-                  }
-                />
-              )
-            ) : rows.length > 0 ? (
-              <TableContainer>
-                <Table aria-label="角色列表">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>角色</TableCell>
-                      <TableCell>游戏</TableCell>
-                      <TableCell>账号</TableCell>
-                      <TableCell>服务器</TableCell>
-                      <TableCell align="right">等级</TableCell>
-                      <TableCell align="center">定时签到</TableCell>
-                      <TableCell>最近状态</TableCell>
-                      <TableCell>最近签到时间</TableCell>
-                      <TableCell>错误信息</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {rows.map((row) => {
-                      const toggleBusy = toggling.has(row.key);
-                      return (
-                        <TableRow key={row.key} hover>
-                          <TableCell>
-                            <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
+          <div className="p-5">
+            <LoadingBlock rows={7} />
+          </div>
+        ) : rows.length === 0 && !error ? (
+          hasActiveFilters ? (
+            <EmptyState
+              icon={Search}
+              title="没有匹配的角色"
+              description="尝试调整搜索关键字或筛选条件。"
+              action={
+                <Button size="sm" variant="flat" color="primary" onPress={clearFilters}>
+                  清除筛选
+                </Button>
+              }
+            />
+          ) : !canSign ? (
+            <EmptyState
+              icon={UsersRound}
+              title="还没有云端角色数据"
+              description="请在 EndProtocol 客户端中上传账号数据并同意云端托管，完成后这里会列出所有游戏角色。"
+              action={
+                <Button size="sm" color="primary" onPress={() => navigate("/data")}>
+                  查看托管状态
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={UsersRound}
+              title="没有可管理的角色"
+              description="当前云端数据中没有角色，请在 EndProtocol 客户端中重新上传包含角色的账号数据。"
+              action={
+                <Button size="sm" variant="flat" color="primary" onPress={() => navigate("/data")}>
+                  查看托管状态
+                </Button>
+              }
+            />
+          )
+        ) : view === "table" ? (
+          <div className="table-scroll">
+            <Table
+              aria-label="角色列表"
+              removeWrapper
+              classNames={{
+                table: "min-w-[1040px]",
+                th: "bg-transparent px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wider text-default-400 first:pl-5 last:pr-5",
+                td: "border-t hairline px-4 py-3 align-middle text-sm first:pl-5 last:pr-5",
+                tr: "transition-colors hover:bg-default-500/[0.04]",
+              }}
+            >
+              <TableHeader>
+                <TableColumn>角色</TableColumn>
+                <TableColumn>游戏</TableColumn>
+                <TableColumn>账号 / 服务器</TableColumn>
+                <TableColumn>等级</TableColumn>
+                <TableColumn>定时签到</TableColumn>
+                <TableColumn>最近状态</TableColumn>
+                <TableColumn>最近签到</TableColumn>
+                <TableColumn>错误信息</TableColumn>
+              </TableHeader>
+              <TableBody items={rows}>
+                {(row) => {
+                  const busy = toggling.has(row.key);
+                  return (
+                    <TableRow key={row.key}>
+                      <TableCell>
+                        <div className="flex items-center gap-3">
+                          <RoleAvatar name={roleDisplayName(row)} game={row.game} />
+                          <div className="min-w-0">
+                            <div className="truncate text-sm font-semibold text-foreground">
                               {row.nickname || "未命名角色"}
-                            </Typography>
-                            <Typography variant="caption" color="text.secondary" noWrap component="div">
-                              {row.roleId}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>
-                            <Chip
-                              size="small"
-                              variant="outlined"
-                              label={gameLabels[row.game]}
-                              color={row.game === "endfield" ? "primary" : "secondary"}
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="body2" noWrap sx={{ maxWidth: 160 }} title={row.accountUserId}>
-                              {row.accountUserId}
-                            </Typography>
-                          </TableCell>
-                          <TableCell>{row.serverId || "—"}</TableCell>
-                          <TableCell align="right">{row.level ?? "—"}</TableCell>
-                          <TableCell align="center">
-                            <Tooltip title={row.cloudSign ? "已启用定时签到" : "未启用定时签到"}>
-                              <span>
-                                <Switch
-                                  size="small"
-                                  checked={row.cloudSign}
-                                  disabled={toggleBusy}
-                                  onChange={(event) => void handleToggle(row, event.target.checked)}
-                                  inputProps={{
-                                    "aria-label": `定时签到 ${roleDisplayName(row)}`,
-                                  }}
-                                />
-                              </span>
-                            </Tooltip>
-                          </TableCell>
-                          <TableCell>
-                            <StatusChip status={row.lastStatus ?? "never"} />
-                          </TableCell>
-                          <TableCell>
-                            <Typography variant="body2" noWrap>
-                              {formatDateTime(row.lastCheckedAt)}
-                            </Typography>
-                            {row.lastRunId ? (
-                              <Button
-                                size="small"
-                                sx={{ px: 0, minWidth: 0, fontSize: "0.75rem" }}
-                                onClick={() => navigate(`/runs?open=${row.lastRunId}`)}
-                              >
-                                查看任务
-                              </Button>
-                            ) : null}
-                          </TableCell>
-                          <TableCell sx={{ maxWidth: 220 }}>
-                            {row.lastError ? (
-                              <Tooltip title={row.lastError}>
-                                <Typography variant="caption" color="error.main" noWrap component="div">
-                                  {row.lastError}
-                                </Typography>
-                              </Tooltip>
-                            ) : (
-                              <Typography variant="caption" color="text.secondary">
-                                —
-                              </Typography>
-                            )}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            ) : null}
-            {data && data.meta.total > 0 ? (
-              <TablePagination
-                component="div"
-                count={data.meta.total}
-                page={Math.min(page, Math.max(0, Math.ceil(data.meta.total / limit) - 1))}
-                rowsPerPage={limit}
-                rowsPerPageOptions={[25, 50, 100, 200]}
-                onPageChange={(_, nextPage) => setPage(nextPage)}
-                onRowsPerPageChange={(event) => {
-                  setLimit(Number(event.target.value));
+                            </div>
+                            <div className="num mt-0.5 truncate text-[11px] text-default-400">
+                              ID {row.roleId}
+                            </div>
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <GameBadge game={row.game} />
+                      </TableCell>
+                      <TableCell>
+                        <div className="max-w-[160px] truncate text-xs font-medium text-foreground" title={row.accountUserId}>
+                          {row.accountUserId}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-default-400">
+                          服务器 {row.serverId || "—"}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <span className="num inline-flex min-w-[36px] items-center justify-center rounded-lg bg-default-500/10 px-2 py-1 text-xs font-semibold text-foreground">
+                          {row.level ?? "—"}
+                        </span>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2">
+                          <Switch
+                            size="sm"
+                            color="primary"
+                            isSelected={row.cloudSign}
+                            isDisabled={busy}
+                            onValueChange={(next) => void handleToggle(row, next)}
+                            aria-label={`定时签到 ${roleDisplayName(row)}`}
+                          />
+                          <span className={`text-[11px] ${row.cloudSign ? "text-primary" : "text-default-400"}`}>
+                            {row.cloudSign ? "已启用" : "未启用"}
+                          </span>
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <StatusChip status={row.lastStatus ?? "never"} />
+                      </TableCell>
+                      <TableCell>
+                        <div className="num text-xs text-foreground" title={formatDateTime(row.lastCheckedAt)}>
+                          {formatShortDateTime(row.lastCheckedAt)}
+                        </div>
+                        <div className="mt-0.5 flex items-center gap-2 text-[11px] text-default-400">
+                          <span>{formatRelative(row.lastCheckedAt)}</span>
+                          {row.lastRunId ? (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/runs?open=${row.lastRunId}`)}
+                              className="font-medium text-primary hover:underline"
+                            >
+                              查看任务
+                            </button>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        {row.lastError ? (
+                          <Tooltip content={row.lastError} placement="top">
+                            <div className="max-w-[190px] cursor-help truncate text-[11px] text-rose-600 dark:text-rose-400">
+                              {row.lastError}
+                            </div>
+                          </Tooltip>
+                        ) : (
+                          <span className="text-[11px] text-default-300">—</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                }}
+              </TableBody>
+            </Table>
+          </div>
+        ) : (
+          <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
+            {rows.map((row) => {
+              const busy = toggling.has(row.key);
+              return (
+                <article
+                  key={row.key}
+                  className="glass-soft group flex flex-col rounded-2xl p-4 transition hover:border-primary/30"
+                >
+                  <div className="flex items-start gap-3">
+                    <RoleAvatar name={roleDisplayName(row)} game={row.game} size="lg" />
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-sm font-semibold text-foreground">
+                        {row.nickname || "未命名角色"}
+                      </div>
+                      <div className="num mt-0.5 truncate text-[11px] text-default-400">
+                        ID {row.roleId} · 服务器 {row.serverId || "—"}
+                      </div>
+                      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                        <GameBadge game={row.game} />
+                        <span className="rounded-full bg-default-500/10 px-2 py-0.5 text-[11px] text-default-500">
+                          Lv.{row.level ?? "—"}
+                        </span>
+                        <StatusChip status={row.lastStatus ?? "never"} />
+                      </div>
+                    </div>
+                    <Switch
+                      size="sm"
+                      color="primary"
+                      isSelected={row.cloudSign}
+                      isDisabled={busy}
+                      onValueChange={(next) => void handleToggle(row, next)}
+                      aria-label={`定时签到 ${roleDisplayName(row)}`}
+                    />
+                  </div>
+
+                  <div className="mt-3.5 grid grid-cols-2 gap-2 text-[11px]">
+                    <div className="rounded-xl bg-default-500/[0.06] px-3 py-2">
+                      <div className="text-default-400">定时签到</div>
+                      <div className={`mt-0.5 font-semibold ${row.cloudSign ? "text-primary" : "text-default-500"}`}>
+                        {row.cloudSign ? "已启用" : "未启用"}
+                      </div>
+                    </div>
+                    <div className="rounded-xl bg-default-500/[0.06] px-3 py-2">
+                      <div className="text-default-400">账号</div>
+                      <div className="mt-0.5 truncate font-semibold text-foreground" title={row.accountUserId}>
+                        {row.accountUserId}
+                      </div>
+                    </div>
+                  </div>
+
+                  {row.lastError ? (
+                    <div className="mt-3 line-clamp-2 rounded-xl bg-rose-500/[0.08] px-3 py-2 text-[11px] leading-4 text-rose-600 dark:text-rose-300">
+                      {row.lastError}
+                    </div>
+                  ) : null}
+
+                  <div className="mt-auto flex items-center justify-between gap-2 pt-3.5">
+                    <span className="num text-[11px] text-default-400">
+                      {row.lastCheckedAt ? `${formatShortDateTime(row.lastCheckedAt)} · ${formatRelative(row.lastCheckedAt)}` : "尚未签到"}
+                    </span>
+                    {row.lastRunId ? (
+                      <Button
+                        size="sm"
+                        variant="light"
+                        color="primary"
+                        className="h-7 min-w-0 px-2 text-xs"
+                        onPress={() => navigate(`/runs?open=${row.lastRunId}`)}
+                      >
+                        查看任务
+                      </Button>
+                    ) : null}
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
+
+        {data && data.meta.total > 0 ? (
+          <div className="flex flex-col gap-3 border-t hairline px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-default-400">{rangeLabel}</span>
+              <Select
+                aria-label="每页条数"
+                size="sm"
+                variant="bordered"
+                className="w-[118px]"
+                classNames={SELECT_CLASSES}
+                selectedKeys={[String(limit)]}
+                onSelectionChange={(keys) => {
+                  const key = Number(Array.from(keys as Set<string>)[0] ?? 24);
+                  setLimit(key);
                   setPage(0);
                 }}
-                labelRowsPerPage="每页行数"
-                labelDisplayedRows={({ from, to, count }) => `${from}-${to} / 共 ${count} 条`}
-              />
-            ) : null}
-          </>
-        )}
-      </Paper>
-
-
-      <Snackbar
-        open={snack.open}
-        autoHideDuration={snack.severity === "error" ? 7000 : 4000}
-        onClose={() => setSnack((current) => ({ ...current, open: false }))}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert
-          onClose={() => setSnack((current) => ({ ...current, open: false }))}
-          severity={snack.severity}
-          variant="filled"
-          sx={{ width: "100%" }}
-        >
-          {snack.message}
-        </Alert>
-      </Snackbar>
-    </Stack>
+              >
+                {PAGE_SIZES.map((item) => (
+                  <SelectItem key={item.key}>{item.label}</SelectItem>
+                ))}
+              </Select>
+            </div>
+            <Pagination
+              size="sm"
+              color="primary"
+              showControls
+              total={totalPages}
+              page={currentPage + 1}
+              onChange={(next) => setPage(next - 1)}
+            />
+          </div>
+        ) : null}
+      </section>
+    </div>
   );
 }

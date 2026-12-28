@@ -1,45 +1,79 @@
-import Alert from "@mui/material/Alert";
-import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
-import Chip from "@mui/material/Chip";
-import Collapse from "@mui/material/Collapse";
-import Divider from "@mui/material/Divider";
-import Drawer from "@mui/material/Drawer";
-import IconButton from "@mui/material/IconButton";
-import LinearProgress from "@mui/material/LinearProgress";
-import MenuItem from "@mui/material/MenuItem";
-import Paper from "@mui/material/Paper";
-import Stack from "@mui/material/Stack";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableContainer from "@mui/material/TableContainer";
-import TableHead from "@mui/material/TableHead";
-import TablePagination from "@mui/material/TablePagination";
-import TableRow from "@mui/material/TableRow";
-import TextField from "@mui/material/TextField";
-import Typography from "@mui/material/Typography";
-import CloseRoundedIcon from "@mui/icons-material/CloseRounded";
-import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
-import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
+import {
+  Button,
+  Drawer,
+  DrawerBody,
+  DrawerContent,
+  DrawerHeader,
+  Pagination,
+  Progress,
+  Select,
+  SelectItem,
+} from "@heroui/react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronUp,
+  Clock3,
+  FileJson,
+  History,
+  RefreshCw,
+  RotateCcw,
+  Timer,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
-import { EmptyState, ErrorAlert, LastUpdated, LoadingBlock } from "../components/StateViews";
-import { StatusChip } from "../components/StatusChip";
-import { formatDateTime, formatDuration, gameLabels, kindLabels } from "../format";
+import EChart, { baseTooltip, chartTokens } from "../components/EChart";
+import {
+  EmptyState,
+  ErrorState,
+  GameBadge,
+  KindBadge,
+  LoadingBlock,
+  PageHeader,
+  RoleAvatar,
+  StatusChip,
+} from "../components/ui";
+import {
+  formatDateTime,
+  formatDuration,
+  formatShortDateTime,
+} from "../format";
+import { useThemeMode } from "../ThemeModeContext";
+import type { EChartsOption } from "echarts";
 import type { Paginated, RunDetailResponse, RunSummary } from "../types";
 
-const KIND_COLORS: Record<string, "primary" | "info" | "warning"> = {
-  manual: "primary",
-  schedule: "info",
-  retry: "warning",
+const SELECT_CLASSES = {
+  trigger:
+    "h-10 min-h-10 border-default-200/80 bg-default-500/[0.04] data-[hover=true]:border-primary/40",
+  value: "text-sm",
+  popoverContent: "glass-card border",
 };
+
+const PAGE_SIZES = [
+  { key: "10", label: "10 条 / 页" },
+  { key: "20", label: "20 条 / 页" },
+  { key: "50", label: "50 条 / 页" },
+  { key: "100", label: "100 条 / 页" },
+];
+
+function RunResultBar({ run }: { run: RunSummary }) {
+  const base = run.succeeded + run.alreadySigned + run.failed;
+  if (base <= 0) return <div className="h-1.5 w-24 rounded-full bg-default-500/10" />;
+  return (
+    <div className="flex h-1.5 w-28 overflow-hidden rounded-full bg-default-500/10">
+      {run.succeeded > 0 ? <div className="h-full bg-emerald-500" style={{ width: `${(run.succeeded / base) * 100}%` }} /> : null}
+      {run.alreadySigned > 0 ? <div className="h-full bg-indigo-500" style={{ width: `${(run.alreadySigned / base) * 100}%` }} /> : null}
+      {run.failed > 0 ? <div className="h-full bg-rose-500" style={{ width: `${(run.failed / base) * 100}%` }} /> : null}
+    </div>
+  );
+}
 
 export function RunsPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const openRunId = searchParams.get("open");
+  const { isDark } = useThemeMode();
 
   const [kind, setKind] = useState("");
   const [status, setStatus] = useState("");
@@ -177,507 +211,564 @@ export function RunsPage() {
     return `第 ${start}-${end} 条 / 共 ${data.meta.total} 条`;
   }, [data]);
 
-  return (
-    <Stack spacing={2}>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        justifyContent="space-between"
-        alignItems={{ xs: "flex-start", sm: "flex-end" }}
-        spacing={1}
-      >
-        <Box>
-          <Typography variant="h1" component="h1">
-            签到记录
-          </Typography>
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="body2" color="text.secondary">
-              每日定时签到与失败重试的执行历史
-            </Typography>
-            <LastUpdated at={updatedAt} />
-          </Stack>
-        </Box>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Typography variant="caption" color="text.secondary" component="span">
-            {rangeLabel}
-          </Typography>
-          <Button
-            variant="outlined"
-            color="inherit"
-            size="small"
-            startIcon={<RefreshRoundedIcon />}
-            onClick={() => void loadList()}
-            disabled={loading}
-          >
-            刷新
-          </Button>
-        </Stack>
-      </Stack>
+  const totalPages = data ? Math.max(1, Math.ceil(data.meta.total / limit)) : 1;
+  const currentPage = Math.min(page, totalPages - 1);
 
-      <Paper variant="outlined" sx={{ p: 1.5 }}>
-        <Stack direction="row" spacing={1.25} flexWrap="wrap" useFlexGap alignItems="center">
-          <TextField
-            select
-            label="类型"
-            value={kind}
-            onChange={(event) => {
-              setKind(event.target.value);
+  const pageSummary = useMemo(() => {
+    return rows.reduce(
+      (acc, run) => {
+        acc.succeeded += run.succeeded;
+        acc.already += run.alreadySigned;
+        acc.failed += run.failed;
+        acc.failedRuns += run.status === "failed" ? 1 : 0;
+        return acc;
+      },
+      { succeeded: 0, already: 0, failed: 0, failedRuns: 0 },
+    );
+  }, [rows]);
+
+  const detailDonut = useMemo<EChartsOption>(() => {
+    const t = chartTokens(isDark);
+    const run = detail?.run;
+    const data = run
+      ? [
+          { name: "成功", value: run.succeeded, itemStyle: { color: t.success } },
+          { name: "已签到", value: run.alreadySigned, itemStyle: { color: t.info } },
+          { name: "失败", value: run.failed, itemStyle: { color: t.danger } },
+        ].filter((item) => item.value > 0)
+      : [];
+    return {
+      tooltip: { ...baseTooltip(isDark), trigger: "item", formatter: "{b}：{c}（{d}%）" },
+      legend: {
+        bottom: 0,
+        icon: "circle",
+        itemWidth: 8,
+        itemHeight: 8,
+        itemGap: 10,
+        textStyle: { color: t.text, fontSize: 11 },
+      },
+      title: {
+        text: String(run?.total ?? 0),
+        subtext: "角色",
+        left: "center",
+        top: "30%",
+        textStyle: { color: t.strongText, fontSize: 24, fontWeight: 700 },
+        subtextStyle: { color: t.text, fontSize: 11 },
+        itemGap: 2,
+      },
+      series: [
+        {
+          type: "pie",
+          radius: ["58%", "78%"],
+          center: ["50%", "42%"],
+          itemStyle: { borderColor: t.pieBorder, borderWidth: 3, borderRadius: 5 },
+          label: { show: false },
+          emphasis: { scale: true, scaleSize: 4, label: { show: false } },
+          data,
+        },
+      ],
+    };
+  }, [detail, isDark]);
+
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Check-in History"
+        title="签到记录"
+        description="每日定时签到与失败重试的执行历史，点击任意任务查看逐角色结果"
+        updatedAt={updatedAt}
+        actions={
+          <>
+            <span className="hidden text-xs text-default-400 sm:inline">{rangeLabel}</span>
+            <Button
+              size="sm"
+              variant="bordered"
+              className="border-default-200/80 bg-default-500/[0.04] font-medium"
+              startContent={<RefreshCw size={14} className={loading ? "animate-spin" : ""} />}
+              isDisabled={loading}
+              onPress={() => void loadList()}
+            >
+              刷新
+            </Button>
+          </>
+        }
+      />
+
+      <section className="glass-card rounded-2xl border p-4">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Select
+            aria-label="按类型筛选"
+            size="sm"
+            variant="bordered"
+            className="w-[140px]"
+            classNames={SELECT_CLASSES}
+            selectedKeys={[kind || "all"]}
+            onSelectionChange={(keys) => {
+              const key = Array.from(keys as Set<string>)[0] ?? "all";
+              setKind(key === "all" ? "" : key);
               setPage(0);
             }}
-            sx={{ width: 140 }}
           >
-            <MenuItem value="">全部</MenuItem>
-            <MenuItem value="schedule">定时</MenuItem>
-            <MenuItem value="retry">失败重试</MenuItem>
-          </TextField>
-          <TextField
-            select
-            label="状态"
-            value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
+            <SelectItem key="all">全部类型</SelectItem>
+            <SelectItem key="schedule">定时</SelectItem>
+            <SelectItem key="retry">失败重试</SelectItem>
+          </Select>
+
+          <Select
+            aria-label="按状态筛选"
+            size="sm"
+            variant="bordered"
+            className="w-[140px]"
+            classNames={SELECT_CLASSES}
+            selectedKeys={[status || "all"]}
+            onSelectionChange={(keys) => {
+              const key = Array.from(keys as Set<string>)[0] ?? "all";
+              setStatus(key === "all" ? "" : key);
               setPage(0);
             }}
-            sx={{ width: 150 }}
           >
-            <MenuItem value="">全部</MenuItem>
-            <MenuItem value="running">运行中</MenuItem>
-            <MenuItem value="completed">已完成</MenuItem>
-            <MenuItem value="failed">运行失败</MenuItem>
-            <MenuItem value="skipped">已跳过</MenuItem>
-          </TextField>
-          <Button
-            variant="text"
-            color="inherit"
-            size="small"
-            onClick={clearFilters}
-            disabled={!hasActiveFilters}
-          >
-            清除筛选
-          </Button>
-        </Stack>
-      </Paper>
+            <SelectItem key="all">全部状态</SelectItem>
+            <SelectItem key="running">运行中</SelectItem>
+            <SelectItem key="completed">已完成</SelectItem>
+            <SelectItem key="failed">运行失败</SelectItem>
+            <SelectItem key="skipped">已跳过</SelectItem>
+          </Select>
+
+          {hasActiveFilters ? (
+            <Button
+              size="sm"
+              variant="light"
+              color="default"
+              startContent={<RotateCcw size={13} />}
+              onPress={clearFilters}
+            >
+              清除筛选
+            </Button>
+          ) : null}
+
+          <div className="ml-auto flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-default-500">
+            <span>
+              本页成功 <span className="num font-semibold text-emerald-600 dark:text-emerald-400">{pageSummary.succeeded}</span>
+            </span>
+            <span>
+              已签到 <span className="num font-semibold text-indigo-600 dark:text-indigo-300">{pageSummary.already}</span>
+            </span>
+            <span>
+              失败 <span className={`num font-semibold ${pageSummary.failed > 0 ? "text-rose-600 dark:text-rose-400" : ""}`}>{pageSummary.failed}</span>
+            </span>
+            {pageSummary.failedRuns > 0 ? (
+              <span className="inline-flex items-center gap-1 text-rose-600 dark:text-rose-400">
+                <AlertTriangle size={12} /> {pageSummary.failedRuns} 个任务运行失败
+              </span>
+            ) : null}
+          </div>
+        </div>
+      </section>
 
       {error ? (
-        <ErrorAlert
+        <ErrorState
           error={error}
           title={data ? "刷新签到记录失败" : "加载签到记录失败"}
           onRetry={() => void loadList()}
         />
       ) : null}
 
-      <Paper variant="outlined" sx={{ overflow: "hidden" }}>
+      <section className="glass-card overflow-hidden rounded-2xl border">
         {loading && !data ? (
-          <Box sx={{ p: 2 }}>
-            <LoadingBlock rows={6} />
-          </Box>
+          <div className="p-5">
+            <LoadingBlock rows={7} />
+          </div>
+        ) : rows.length === 0 && !error ? (
+          hasActiveFilters ? (
+            <EmptyState
+              icon={History}
+              title="没有匹配的签到记录"
+              description="尝试调整类型或状态筛选条件。"
+              action={
+                <Button size="sm" variant="flat" color="primary" onPress={clearFilters}>
+                  清除筛选
+                </Button>
+              }
+            />
+          ) : (
+            <EmptyState
+              icon={History}
+              title="暂无签到记录"
+              description="每日 08:00 主签到与 16:00 失败重试执行后，这里会显示详细结果。"
+              action={
+                <Button size="sm" color="primary" onPress={() => navigate("/")}>
+                  前往总览
+                </Button>
+              }
+            />
+          )
         ) : (
-          <>
-            {loading ? <LinearProgress sx={{ height: 2 }} /> : null}
-            {rows.length === 0 && !error ? (
-              hasActiveFilters ? (
-                <EmptyState
-                  icon={<HistoryRoundedIcon sx={{ fontSize: 40 }} />}
-                  title="没有匹配的签到记录"
-                  description="尝试调整类型或状态筛选条件。"
-                  action={
-                    <Button variant="outlined" size="small" onClick={clearFilters}>
-                      清除筛选
+          <div className="divide-y hairline">
+            {rows.map((run) => {
+              const selected = openRunId === run.id;
+              return (
+                <div
+                  key={run.id}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setOpenRun(run.id)}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault();
+                      setOpenRun(run.id);
+                    }
+                  }}
+                  className={`group flex cursor-pointer flex-col gap-3 px-5 py-4 transition-colors sm:flex-row sm:items-center sm:gap-5 ${
+                    selected ? "bg-primary/[0.07]" : "hover:bg-default-500/[0.04]"
+                  }`}
+                >
+                  <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                    <span
+                      className={`mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                        run.status === "completed"
+                          ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                          : run.status === "failed"
+                            ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                            : run.status === "running"
+                              ? "bg-primary/12 text-primary"
+                              : "bg-amber-500/14 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {run.status === "completed" ? (
+                        <Timer size={17} />
+                      ) : run.status === "failed" ? (
+                        <AlertTriangle size={17} />
+                      ) : run.status === "running" ? (
+                        <Timer size={17} className="animate-pulse" />
+                      ) : (
+                        <Clock3 size={17} />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="num text-sm font-semibold text-foreground">
+                          {formatDateTime(run.startedAt)}
+                        </span>
+                        <KindBadge kind={run.kind} />
+                        <StatusChip status={run.status} />
+                        {run.trigger ? (
+                          <span className="num rounded-full bg-default-500/10 px-2 py-0.5 text-[11px] text-default-500">
+                            {run.trigger}
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-default-500">
+                        <span>签到日期 {run.runDate}（UTC+8）</span>
+                        <span className="num">耗时 {formatDuration(run.durationMs)}</span>
+                        <span className="num text-default-400">{run.id}</span>
+                      </div>
+                      {run.error ? (
+                        <div className="mt-2 line-clamp-1 text-[11px] text-rose-600 dark:text-rose-400">
+                          {run.error}
+                        </div>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2 sm:justify-end">
+                    <div className="min-w-[132px]">
+                      <div className="num flex items-center gap-2.5 text-xs">
+                        <span className="text-emerald-600 dark:text-emerald-400">成功 {run.succeeded}</span>
+                        <span className="text-indigo-600 dark:text-indigo-300">已签 {run.alreadySigned}</span>
+                        <span className={run.failed > 0 ? "text-rose-600 dark:text-rose-400" : "text-default-400"}>
+                          失败 {run.failed}
+                        </span>
+                      </div>
+                      <div className="mt-2 flex items-center gap-2">
+                        <RunResultBar run={run} />
+                        <span className="num text-[11px] text-default-400">共 {run.total}</span>
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="flat"
+                      color={selected ? "primary" : "default"}
+                      className="shrink-0"
+                      onPress={() => setOpenRun(run.id)}
+                    >
+                      查看详情
                     </Button>
-                  }
-                />
-              ) : (
-                <EmptyState
-                  icon={<HistoryRoundedIcon sx={{ fontSize: 40 }} />}
-                  title="暂无签到记录"
-                  description="每日 08:00 主签到与 16:00 失败重试执行后，这里会显示详细结果。"
-                  action={
-                    <Button variant="contained" size="small" onClick={() => navigate("/")}>
-                      前往总览
-                    </Button>
-                  }
-                />
-              )
-            ) : rows.length > 0 ? (
-              <TableContainer>
-                <Table aria-label="签到记录列表">
-                  <TableHead>
-                    <TableRow>
-                      <TableCell>开始时间</TableCell>
-                      <TableCell>类型</TableCell>
-                      <TableCell>状态</TableCell>
-                      <TableCell>结果</TableCell>
-                      <TableCell align="right">耗时</TableCell>
-                      <TableCell>触发方式</TableCell>
-                      <TableCell align="right">操作</TableCell>
-                    </TableRow>
-                  </TableHead>
-                  <TableBody>
-                    {rows.map((run) => (
-                      <TableRow
-                        key={run.id}
-                        hover
-                        selected={openRunId === run.id}
-                        onClick={() => setOpenRun(run.id)}
-                        sx={{ cursor: "pointer" }}
-                      >
-                        <TableCell>
-                          <Typography variant="body2" noWrap>
-                            {formatDateTime(run.startedAt)}
-                          </Typography>
-                          <Typography variant="caption" color="text.secondary">
-                            签到日期 {run.runDate}（UTC+8）
-                          </Typography>
-                        </TableCell>
-                        <TableCell>
-                          <Chip
-                            size="small"
-                            variant="outlined"
-                            color={KIND_COLORS[run.kind] ?? "default"}
-                            label={kindLabels[run.kind]}
-                          />
-                        </TableCell>
-                        <TableCell>
-                          <StatusChip status={run.status} />
-                        </TableCell>
-                        <TableCell>
-                          <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
-                            <Typography variant="body2" color="success.main">
-                              成功 {run.succeeded}
-                            </Typography>
-                            <Typography variant="body2" color="secondary.main">
-                              已签到 {run.alreadySigned}
-                            </Typography>
-                            <Typography
-                              variant="body2"
-                              color={run.failed > 0 ? "error.main" : "text.secondary"}
-                            >
-                              失败 {run.failed}
-                            </Typography>
-                            <Typography variant="body2" color="text.secondary">
-                              / 共 {run.total}
-                            </Typography>
-                          </Stack>
-                          {run.error ? (
-                            <Typography
-                              variant="caption"
-                              color="error.main"
-                              noWrap
-                              component="div"
-                              sx={{ maxWidth: 320 }}
-                            >
-                              {run.error}
-                            </Typography>
-                          ) : null}
-                        </TableCell>
-                        <TableCell align="right">{formatDuration(run.durationMs)}</TableCell>
-                        <TableCell>
-                          <Typography variant="caption" color="text.secondary">
-                            {run.trigger || "—"}
-                          </Typography>
-                        </TableCell>
-                        <TableCell align="right">
-                          <Button
-                            size="small"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setOpenRun(run.id);
-                            }}
-                          >
-                            详情
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </TableContainer>
-            ) : null}
-            {data && data.meta.total > 0 ? (
-              <TablePagination
-                component="div"
-                count={data.meta.total}
-                page={Math.min(page, Math.max(0, Math.ceil(data.meta.total / limit) - 1))}
-                rowsPerPage={limit}
-                rowsPerPageOptions={[10, 20, 50, 100]}
-                onPageChange={(_, nextPage) => setPage(nextPage)}
-                onRowsPerPageChange={(event) => {
-                  setLimit(Number(event.target.value));
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {data && data.meta.total > 0 ? (
+          <div className="flex flex-col gap-3 border-t hairline px-5 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-default-400">{rangeLabel}</span>
+              <Select
+                aria-label="每页条数"
+                size="sm"
+                variant="bordered"
+                className="w-[118px]"
+                classNames={SELECT_CLASSES}
+                selectedKeys={[String(limit)]}
+                onSelectionChange={(keys) => {
+                  const key = Number(Array.from(keys as Set<string>)[0] ?? 20);
+                  setLimit(key);
                   setPage(0);
                 }}
-                labelRowsPerPage="每页行数"
-                labelDisplayedRows={({ from, to, count }) => `${from}-${to} / 共 ${count} 条`}
-              />
-            ) : null}
-          </>
-        )}
-      </Paper>
+              >
+                {PAGE_SIZES.map((item) => (
+                  <SelectItem key={item.key}>{item.label}</SelectItem>
+                ))}
+              </Select>
+            </div>
+            <Pagination
+              size="sm"
+              color="primary"
+              showControls
+              total={totalPages}
+              page={currentPage + 1}
+              onChange={(next) => setPage(next - 1)}
+            />
+          </div>
+        ) : null}
+      </section>
 
       <Drawer
-        anchor="right"
-        open={drawerOpen}
-        onClose={() => setOpenRun(null)}
-        slotProps={{ paper: { sx: { width: { xs: "100%", sm: 780 }, maxWidth: "100%" } } }}
+        isOpen={drawerOpen}
+        onOpenChange={(open) => {
+          if (!open) setOpenRun(null);
+        }}
+        placement="right"
+        size="2xl"
+        scrollBehavior="inside"
+        classNames={{
+          base: "bg-background/95 backdrop-blur-xl",
+          header: "border-b hairline px-6 py-4",
+          body: "px-6 py-5",
+        }}
       >
-        <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
-          <Stack
-            direction="row"
-            alignItems="center"
-            justifyContent="space-between"
-            sx={{ px: 2.5, py: 1.5, borderBottom: 1, borderColor: "divider" }}
-          >
-            <Typography variant="h2" component="h2">
-              签到任务详情
-            </Typography>
-            <IconButton aria-label="关闭详情" size="small" onClick={() => setOpenRun(null)}>
-              <CloseRoundedIcon />
-            </IconButton>
-          </Stack>
-          <Box sx={{ p: 2.5, overflowY: "auto", flexGrow: 1 }}>
-            {detailLoading ? (
-              <LoadingBlock rows={6} />
-            ) : detailError ? (
-              <ErrorAlert
-                error={detailError}
-                title="加载任务详情失败"
-                onRetry={() => setDetailNonce((value) => value + 1)}
-              />
-            ) : detail ? (
-              <Stack spacing={2}>
-                <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                  <StatusChip status={detail.run.status} size="medium" />
-                  <Chip
-                    size="small"
-                    variant="outlined"
-                    color={KIND_COLORS[detail.run.kind] ?? "default"}
-                    label={kindLabels[detail.run.kind]}
+        <DrawerContent>
+          {() => (
+            <>
+              <DrawerHeader className="flex-col items-start gap-0.5">
+                <h2 className="text-lg font-semibold tracking-tight">签到任务详情</h2>
+                <p className="num text-[11px] font-normal text-default-400">
+                  {detail?.run.id ?? openRunId ?? "—"}
+                </p>
+              </DrawerHeader>
+              <DrawerBody>
+                {detailLoading ? (
+                  <LoadingBlock rows={7} />
+                ) : detailError ? (
+                  <ErrorState
+                    error={detailError}
+                    title="加载任务详情失败"
+                    onRetry={() => setDetailNonce((value) => value + 1)}
                   />
-                  <Typography variant="body2" color="text.secondary">
-                    {detail.run.runDate}（UTC+8）
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary" sx={{ fontFamily: "monospace" }}>
-                    {detail.run.id}
-                  </Typography>
-                </Stack>
+                ) : detail ? (
+                  <div className="space-y-5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusChip status={detail.run.status} size="md" />
+                      <KindBadge kind={detail.run.kind} />
+                      <span className="text-xs text-default-500">{detail.run.runDate}（UTC+8）</span>
+                    </div>
 
-                {detail.run.status === "running" ? (
-                  <Box>
-                    <LinearProgress sx={{ height: 4, borderRadius: 2 }} />
-                    <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.75 }}>
-                      任务正在执行，每 2 秒自动刷新进度…
-                    </Typography>
-                  </Box>
-                ) : null}
+                    {detail.run.status === "running" ? (
+                      <div className="glass-soft rounded-2xl p-4">
+                        <Progress
+                          isIndeterminate
+                          size="sm"
+                          color="primary"
+                          aria-label="任务执行进度"
+                          classNames={{ indicator: "bg-gradient-to-r from-indigo-500 to-violet-500" }}
+                        />
+                        <p className="mt-2 text-xs text-default-500">
+                          任务正在执行，每 2 秒自动刷新进度…
+                        </p>
+                      </div>
+                    ) : null}
 
-                {detail.run.error ? (
-                  <Alert severity={detail.run.status === "skipped" ? "warning" : "error"}>
-                    {detail.run.error}
-                  </Alert>
-                ) : null}
-
-                <Box
-                  sx={{
-                    display: "grid",
-                    gap: 1.25,
-                    gridTemplateColumns: { xs: "repeat(2, minmax(0, 1fr))", sm: "repeat(4, minmax(0, 1fr))" },
-                  }}
-                >
-                  {[
-                    { label: "角色总数", value: detail.run.total, color: "text.primary" },
-                    { label: "成功", value: detail.run.succeeded, color: "success.main" },
-                    { label: "已签到", value: detail.run.alreadySigned, color: "secondary.main" },
-                    { label: "失败", value: detail.run.failed, color: detail.run.failed > 0 ? "error.main" : "text.primary" },
-                  ].map((tile) => (
-                    <Paper key={tile.label} variant="outlined" sx={{ px: 1.5, py: 1 }}>
-                      <Typography variant="caption" color="text.secondary" component="div">
-                        {tile.label}
-                      </Typography>
-                      <Typography
-                        component="div"
-                        sx={{ fontSize: "1.35rem", fontWeight: 700, color: tile.color, lineHeight: 1.3 }}
+                    {detail.run.error ? (
+                      <div
+                        className={`flex items-start gap-2.5 rounded-2xl border p-4 text-xs leading-5 ${
+                          detail.run.status === "skipped"
+                            ? "border-amber-500/25 bg-amber-500/[0.07] text-amber-800 dark:text-amber-200"
+                            : "border-rose-500/25 bg-rose-500/[0.07] text-rose-700 dark:text-rose-300"
+                        }`}
                       >
-                        {tile.value}
-                      </Typography>
-                    </Paper>
-                  ))}
-                </Box>
+                        <AlertTriangle size={15} className="mt-0.5 shrink-0" />
+                        <span className="break-words">{detail.run.error}</span>
+                      </div>
+                    ) : null}
 
-                <Box
-                  sx={{
-                    display: "grid",
-                    gap: 0.75,
-                    gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-                  }}
-                >
-                  <Typography variant="body2" color="text.secondary">
-                    开始：{formatDateTime(detail.run.startedAt)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    结束：{formatDateTime(detail.run.finishedAt)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    耗时：{formatDuration(detail.run.durationMs)}
-                  </Typography>
-                  <Typography variant="body2" color="text.secondary">
-                    触发：{detail.run.trigger || "—"}
-                  </Typography>
-                </Box>
+                    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                      {[
+                        { label: "角色总数", value: detail.run.total, className: "text-foreground" },
+                        { label: "成功", value: detail.run.succeeded, className: "text-emerald-600 dark:text-emerald-400" },
+                        { label: "已签到", value: detail.run.alreadySigned, className: "text-indigo-600 dark:text-indigo-300" },
+                        {
+                          label: "失败",
+                          value: detail.run.failed,
+                          className: detail.run.failed > 0 ? "text-rose-600 dark:text-rose-400" : "text-foreground",
+                        },
+                      ].map((tile) => (
+                        <div key={tile.label} className="glass-soft rounded-2xl px-4 py-3">
+                          <div className="text-[11px] text-default-400">{tile.label}</div>
+                          <div className={`num mt-1 text-2xl font-semibold leading-none ${tile.className}`}>
+                            {tile.value}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
 
-                <Divider />
+                    <div className="glass-soft grid grid-cols-1 items-center gap-4 rounded-2xl p-4 sm:grid-cols-[190px_1fr]">
+                      <div>
+                        {detail.run.total > 0 ? (
+                          <EChart option={detailDonut} height={176} />
+                        ) : (
+                          <div className="flex h-[176px] items-center justify-center text-xs text-default-400">
+                            没有角色结果
+                          </div>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-1 gap-x-6 gap-y-3 text-xs sm:grid-cols-2">
+                        {[
+                          { label: "开始时间", value: formatDateTime(detail.run.startedAt) },
+                          { label: "结束时间", value: formatDateTime(detail.run.finishedAt) },
+                          { label: "总耗时", value: formatDuration(detail.run.durationMs) },
+                          { label: "触发方式", value: detail.run.trigger || "—" },
+                          { label: "签到日期", value: `${detail.run.runDate}（UTC+8）` },
+                          {
+                            label: "结果占比",
+                            value: detail.run.total > 0
+                              ? `${Math.round(((detail.run.succeeded + detail.run.alreadySigned) / detail.run.total) * 100)}% 成功类`
+                              : "—",
+                          },
+                        ].map((item) => (
+                          <div key={item.label} className="min-w-0">
+                            <div className="text-[11px] text-default-400">{item.label}</div>
+                            <div className="num mt-0.5 truncate font-medium text-foreground" title={item.value}>
+                              {item.value}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
 
-                <Box>
-                  <Typography variant="h3" component="h3" sx={{ mb: 1 }}>
-                    角色执行明细（{detail.items.length}）
-                  </Typography>
-                  {detail.items.length === 0 ? (
-                    <EmptyState
-                      title={detail.run.status === "running" ? "任务正在执行" : "没有角色明细"}
-                      description={
-                        detail.run.status === "running"
-                          ? "首个角色完成签到后，会在这里显示逐条结果。"
-                          : "该任务没有执行任何角色，可能因为被跳过或没有符合条件的目标。"
-                      }
-                    />
-                  ) : (
-                    <TableContainer component={Paper} variant="outlined">
-                      <Table aria-label="角色执行明细">
-                        <TableHead>
-                          <TableRow>
-                            <TableCell>角色 / 账号</TableCell>
-                            <TableCell>状态</TableCell>
-                            <TableCell>结果信息</TableCell>
-                            <TableCell align="right">耗时</TableCell>
-                            <TableCell>完成时间</TableCell>
-                            <TableCell align="right">响应</TableCell>
-                          </TableRow>
-                        </TableHead>
-                        <TableBody>
+                    <div>
+                      <div className="mb-3 flex items-center justify-between">
+                        <h3 className="text-sm font-semibold text-foreground">
+                          角色执行明细（{detail.items.length}）
+                        </h3>
+                        <span className="text-[11px] text-default-400">按完成顺序排列</span>
+                      </div>
+
+                      {detail.items.length === 0 ? (
+                        <EmptyState
+                          icon={History}
+                          title={detail.run.status === "running" ? "任务正在执行" : "没有角色明细"}
+                          description={
+                            detail.run.status === "running"
+                              ? "首个角色完成签到后，会在这里显示逐条结果。"
+                              : "该任务没有执行任何角色，可能因为被跳过或没有符合条件的目标。"
+                          }
+                        />
+                      ) : (
+                        <div className="space-y-2.5">
                           {detail.items.map((item) => {
                             const isExpanded = expanded.has(item.roleKey);
                             const hasResponse = item.response !== null && item.response !== undefined;
                             return (
-                              <FragmentRow
-                                key={item.roleKey}
-                                item={item}
-                                isExpanded={isExpanded}
-                                hasResponse={hasResponse}
-                                onToggle={() => toggleExpanded(item.roleKey)}
-                              />
+                              <article key={item.roleKey} className="glass-soft rounded-2xl p-4">
+                                <div className="flex flex-wrap items-start justify-between gap-3">
+                                  <div className="flex min-w-0 items-start gap-3">
+                                    <RoleAvatar name={item.nickname || item.roleId} game={item.game} />
+                                    <div className="min-w-0">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <span className="truncate text-sm font-semibold text-foreground">
+                                          {item.nickname || item.roleId}
+                                        </span>
+                                        <GameBadge game={item.game} />
+                                        {item.credentialRefreshed ? (
+                                          <span className="rounded-full bg-sky-500/12 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:text-sky-300">
+                                            凭证已刷新
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                      <div className="num mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-default-400">
+                                        <span>ID {item.roleId}</span>
+                                        <span>账号 {item.accountUserId}</span>
+                                        {item.code !== null ? <span>code {item.code}</span> : null}
+                                      </div>
+                                    </div>
+                                  </div>
+                                  <div className="flex flex-col items-end gap-1">
+                                    <StatusChip status={item.status} />
+                                    <span className="num text-[11px] text-default-400">
+                                      {formatDuration(item.durationMs)}
+                                    </span>
+                                  </div>
+                                </div>
+
+                                {item.message ? (
+                                  <div
+                                    className={`mt-3 break-words rounded-xl px-3 py-2 text-[11px] leading-5 ${
+                                      item.status === "failed"
+                                        ? "bg-rose-500/[0.08] text-rose-700 dark:text-rose-300"
+                                        : "bg-default-500/[0.06] text-default-600 dark:text-default-300"
+                                    }`}
+                                  >
+                                    {item.message}
+                                  </div>
+                                ) : null}
+
+                                <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-default-400">
+                                  <span className="num">完成于 {formatDateTime(item.finishedAt)}</span>
+                                  {hasResponse ? (
+                                    <Button
+                                      size="sm"
+                                      variant="light"
+                                      color="primary"
+                                      className="h-7 min-w-0 px-2 text-xs"
+                                      startContent={<FileJson size={13} />}
+                                      endContent={isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                                      onPress={() => toggleExpanded(item.roleKey)}
+                                    >
+                                      {isExpanded ? "收起响应" : "查看响应 JSON"}
+                                    </Button>
+                                  ) : (
+                                    <span>无上游响应摘要</span>
+                                  )}
+                                </div>
+
+                                {hasResponse && isExpanded ? (
+                                  <pre className="mt-3 max-h-[320px] overflow-auto rounded-xl border hairline bg-default-500/[0.05] p-3.5 font-mono text-[11px] leading-5 text-default-700 dark:text-default-200">
+                                    {JSON.stringify(item.response, null, 2)}
+                                  </pre>
+                                ) : null}
+                              </article>
                             );
                           })}
-                        </TableBody>
-                      </Table>
-                    </TableContainer>
-                  )}
-                </Box>
-              </Stack>
-            ) : (
-              <EmptyState title="未选择任务" description="从签到记录列表中选择一条记录查看详情。" />
-            )}
-          </Box>
-        </Box>
-      </Drawer>
-    </Stack>
-  );
-}
+                        </div>
+                      )}
+                    </div>
 
-function FragmentRow({
-  item,
-  isExpanded,
-  hasResponse,
-  onToggle,
-}: {
-  item: RunDetailResponse["items"][number];
-  isExpanded: boolean;
-  hasResponse: boolean;
-  onToggle: () => void;
-}) {
-  return (
-    <>
-      <TableRow hover>
-        <TableCell>
-          <Typography variant="body2" sx={{ fontWeight: 600 }} noWrap>
-            {item.nickname || item.roleId}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" component="div" noWrap>
-            {gameLabels[item.game]} · {item.roleId}
-          </Typography>
-          <Typography variant="caption" color="text.secondary" component="div" noWrap>
-            账号 {item.accountUserId}
-          </Typography>
-        </TableCell>
-        <TableCell>
-          <Stack spacing={0.5} alignItems="flex-start">
-            <StatusChip status={item.status} />
-            {item.credentialRefreshed ? (
-              <Chip size="small" variant="outlined" color="info" label="凭证已刷新" sx={{ height: 20 }} />
-            ) : null}
-          </Stack>
-        </TableCell>
-        <TableCell sx={{ maxWidth: 220 }}>
-          {item.code !== null ? (
-            <Typography variant="caption" color="text.secondary" component="div">
-              code {item.code}
-            </Typography>
-          ) : null}
-          {item.message ? (
-            <Typography
-              variant="caption"
-              color={item.status === "failed" ? "error.main" : "text.secondary"}
-              sx={{ wordBreak: "break-word" }}
-              component="div"
-            >
-              {item.message}
-            </Typography>
-          ) : (
-            <Typography variant="caption" color="text.secondary">
-              —
-            </Typography>
+                    <div className="flex items-center justify-between gap-2 border-t hairline pt-4 text-[11px] text-default-400">
+                      <span className="num">任务 ID：{detail.run.id}</span>
+                      <span className="num">
+                        {detail.run.status === "running" ? "自动刷新中" : `更新于 ${formatShortDateTime(updatedAt?.toISOString())}`}
+                      </span>
+                    </div>
+                  </div>
+                ) : (
+                  <EmptyState title="未选择任务" description="从签到记录列表中选择一条记录查看详情。" />
+                )}
+              </DrawerBody>
+            </>
           )}
-        </TableCell>
-        <TableCell align="right">{formatDuration(item.durationMs)}</TableCell>
-        <TableCell>
-          <Typography variant="caption" color="text.secondary">
-            {formatDateTime(item.finishedAt)}
-          </Typography>
-        </TableCell>
-        <TableCell align="right">
-          {hasResponse ? (
-            <Button size="small" onClick={onToggle}>
-              {isExpanded ? "收起" : "查看"}
-            </Button>
-          ) : (
-            <Typography variant="caption" color="text.secondary">
-              —
-            </Typography>
-          )}
-        </TableCell>
-      </TableRow>
-      {hasResponse ? (
-        <TableRow>
-          <TableCell colSpan={6} sx={{ py: 0, borderBottom: 0 }}>
-            <Collapse in={isExpanded} timeout="auto" unmountOnExit>
-              <Box
-                component="pre"
-                sx={{
-                  m: 0,
-                  mb: 1.5,
-                  mt: 0.5,
-                  p: 1.5,
-                  borderRadius: 1,
-                  bgcolor: "action.hover",
-                  fontSize: "0.72rem",
-                  lineHeight: 1.5,
-                  overflowX: "auto",
-                  whiteSpace: "pre-wrap",
-                  wordBreak: "break-word",
-                }}
-              >
-                {JSON.stringify(item.response, null, 2)}
-              </Box>
-            </Collapse>
-          </TableCell>
-        </TableRow>
-      ) : null}
-    </>
+        </DrawerContent>
+      </Drawer>
+    </div>
   );
 }

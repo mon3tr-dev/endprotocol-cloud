@@ -1,65 +1,75 @@
-import Button from "@mui/material/Button";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogContentText from "@mui/material/DialogContentText";
-import DialogTitle from "@mui/material/DialogTitle";
+import {
+  Button,
+  Modal,
+  ModalBody,
+  ModalContent,
+  ModalFooter,
+  ModalHeader,
+} from "@heroui/react";
 import type { ReactNode } from "react";
 
 export function ConfirmDialog({
-  open,
+  isOpen,
   title,
   description,
   confirmLabel = "确认",
   cancelLabel = "取消",
-  confirmColor = "primary",
+  tone = "primary",
   loading = false,
   onConfirm,
   onClose,
   children,
 }: {
-  open: boolean;
+  isOpen: boolean;
   title: string;
   description?: ReactNode;
   confirmLabel?: string;
   cancelLabel?: string;
-  confirmColor?: "primary" | "error" | "warning" | "success";
+  tone?: "primary" | "danger" | "warning" | "success";
   loading?: boolean;
   onConfirm: () => void;
   onClose: () => void;
   children?: ReactNode;
 }) {
-  const titleId = "confirm-dialog-title";
   return (
-    <Dialog
-      open={open}
-      onClose={loading ? undefined : onClose}
-      maxWidth="xs"
-      fullWidth
-      aria-labelledby={titleId}
+    <Modal
+      isOpen={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !loading) onClose();
+      }}
+      isDismissable={!loading}
+      hideCloseButton={loading}
+      size="md"
+      placement="center"
+      backdrop="blur"
+      classNames={{
+        base: "glass-card border",
+        header: "px-6 pb-1 pt-5",
+        body: "px-6 py-3",
+        footer: "px-6 pb-5 pt-2",
+      }}
     >
-      <DialogTitle id={titleId}>{title}</DialogTitle>
-      <DialogContent>
-        {description ? (
-          <DialogContentText component="div" variant="body2" sx={{ mb: children ? 2 : 0 }}>
-            {description}
-          </DialogContentText>
-        ) : null}
-        {children}
-      </DialogContent>
-      <DialogActions sx={{ px: 3, pb: 2 }}>
-        <Button onClick={onClose} disabled={loading} color="inherit">
-          {cancelLabel}
-        </Button>
-        <Button
-          onClick={onConfirm}
-          disabled={loading}
-          color={confirmColor}
-          variant="contained"
-        >
-          {loading ? "处理中…" : confirmLabel}
-        </Button>
-      </DialogActions>
-    </Dialog>
+      <ModalContent>
+        {(close) => (
+          <>
+            <ModalHeader className="text-base font-semibold tracking-tight">{title}</ModalHeader>
+            <ModalBody>
+              {description ? (
+                <div className="text-sm leading-6 text-default-600 dark:text-default-300">{description}</div>
+              ) : null}
+              {children ? <div className="mt-4">{children}</div> : null}
+            </ModalBody>
+            <ModalFooter>
+              <Button variant="flat" color="default" isDisabled={loading} onPress={close}>
+                {cancelLabel}
+              </Button>
+              <Button color={tone} variant="solid" isLoading={loading} onPress={onConfirm}>
+                {loading ? "处理中…" : confirmLabel}
+              </Button>
+            </ModalFooter>
+          </>
+        )}
+      </ModalContent>
+    </Modal>
   );
 }

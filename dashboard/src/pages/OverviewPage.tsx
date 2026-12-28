@@ -1,64 +1,54 @@
-import Alert from "@mui/material/Alert";
-import Box from "@mui/material/Box";
-import Button from "@mui/material/Button";
-import Card from "@mui/material/Card";
-import Divider from "@mui/material/Divider";
-import FormControlLabel from "@mui/material/FormControlLabel";
-import LinearProgress from "@mui/material/LinearProgress";
-import Paper from "@mui/material/Paper";
-import Snackbar from "@mui/material/Snackbar";
-import Stack from "@mui/material/Stack";
-import Switch from "@mui/material/Switch";
-import Table from "@mui/material/Table";
-import TableBody from "@mui/material/TableBody";
-import TableCell from "@mui/material/TableCell";
-import TableContainer from "@mui/material/TableContainer";
-import TableHead from "@mui/material/TableHead";
-import TableRow from "@mui/material/TableRow";
-import Tooltip from "@mui/material/Tooltip";
-import Typography from "@mui/material/Typography";
-import CloudUploadRoundedIcon from "@mui/icons-material/CloudUploadRounded";
-import RefreshRoundedIcon from "@mui/icons-material/RefreshRounded";
+import { addToast, Button, Switch, Tooltip } from "@heroui/react";
+import {
+  AlertTriangle,
+  ArrowRight,
+  CalendarClock,
+  CheckCheck,
+  ChevronRight,
+  CircleCheckBig,
+  CircleX,
+  Clock3,
+  CloudOff,
+  CloudUpload,
+  History,
+  Info,
+  RefreshCw,
+  RotateCcw,
+  ShieldAlert,
+  Timer,
+  UsersRound,
+} from "lucide-react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
-import { EmptyState, ErrorAlert, LastUpdated, LoadingBlock } from "../components/StateViews";
-import { StatusChip } from "../components/StatusChip";
-import { formatDateTime, gameLabels, kindLabels } from "../format";
-import type { Game, OverviewResponse, RoleStats, RunDetailResponse } from "../types";
-
-interface SnackState {
-  open: boolean;
-  message: string;
-  severity: "success" | "error" | "info" | "warning";
-}
-
-function StatTile({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: number;
-  tone?: "default" | "success" | "error" | "warning" | "info";
-}) {
-  const color =
-    value === 0 || !tone || tone === "default" ? "text.primary" : `${tone}.main`;
-  return (
-    <Paper variant="outlined" sx={{ px: 1.75, py: 1.25, minWidth: 0 }}>
-      <Typography variant="caption" color="text.secondary" noWrap component="div">
-        {label}
-      </Typography>
-      <Typography
-        component="div"
-        sx={{ fontSize: "1.5rem", fontWeight: 700, lineHeight: 1.25, color, fontVariantNumeric: "tabular-nums" }}
-      >
-        {value}
-      </Typography>
-    </Paper>
-  );
-}
+import EChart, { baseTooltip, chartTokens } from "../components/EChart";
+import {
+  EmptyState,
+  ErrorState,
+  GameBadge,
+  KindBadge,
+  LastUpdated,
+  LoadingBlock,
+  MiniBar,
+  PageHeader,
+  SectionCard,
+  StatCard,
+  StatusChip,
+} from "../components/ui";
+import {
+  addDaysKey,
+  formatDateTime,
+  formatDuration,
+  formatPercent,
+  formatRelative,
+  formatShortDateTime,
+  gameLabels,
+  shanghaiDateKey,
+} from "../format";
+import { useThemeMode } from "../ThemeModeContext";
+import type { EChartsOption } from "echarts";
+import type { Game, OverviewResponse, RoleStats, RunDetailResponse, RunSummary } from "../types";
 
 function todayProgressLabel(stats: RoleStats): string {
   if (stats.cloudSignEnabled === 0) return "未启用任何角色的云端签到";
@@ -66,32 +56,106 @@ function todayProgressLabel(stats: RoleStats): string {
   return `还有 ${stats.pendingToday} 个已启用角色今日尚未执行`;
 }
 
+const EMPTY_STATS: RoleStats = {
+  total: 0,
+  cloudSignEnabled: 0,
+  success: 0,
+  alreadySigned: 0,
+  failed: 0,
+  neverChecked: 0,
+  pendingToday: 0,
+};
+
+function GameOverviewCard({
+  game,
+  row,
+  onOpen,
+}: {
+  game: Game;
+  row: RoleStats;
+  onOpen: () => void;
+}) {
+  const done = row.success + row.alreadySigned + row.failed + row.neverChecked;
+  const pct = (value: number) => (done > 0 ? (value / done) * 100 : 0);
+  return (
+    <div className="glass-soft rounded-2xl p-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <GameBadge game={game} />
+          <span className="text-xs text-default-500">共 {row.total} 个角色</span>
+        </div>
+        <button
+          type="button"
+          onClick={onOpen}
+          className="inline-flex items-center gap-1 text-xs font-medium text-primary transition hover:gap-1.5"
+        >
+          管理角色
+          <ArrowRight size={13} />
+        </button>
+      </div>
+
+      <div className="mt-3.5 flex h-2 w-full overflow-hidden rounded-full bg-default-500/10">
+        {row.success > 0 ? <div className="h-full bg-emerald-500" style={{ width: `${pct(row.success)}%` }} /> : null}
+        {row.alreadySigned > 0 ? (
+          <div className="h-full bg-indigo-500" style={{ width: `${pct(row.alreadySigned)}%` }} />
+        ) : null}
+        {row.failed > 0 ? <div className="h-full bg-rose-500" style={{ width: `${pct(row.failed)}%` }} /> : null}
+        {row.neverChecked > 0 ? (
+          <div className="h-full bg-slate-400/60" style={{ width: `${pct(row.neverChecked)}%` }} />
+        ) : null}
+      </div>
+
+      <div className="mt-3.5 grid grid-cols-3 gap-2 sm:grid-cols-6">
+        {[
+          { label: "已启用", value: row.cloudSignEnabled, className: "text-primary" },
+          { label: "成功", value: row.success, className: "text-emerald-600 dark:text-emerald-400" },
+          { label: "已签到", value: row.alreadySigned, className: "text-indigo-600 dark:text-indigo-300" },
+          {
+            label: "失败",
+            value: row.failed,
+            className: row.failed > 0 ? "text-rose-600 dark:text-rose-400" : "text-default-400",
+          },
+          { label: "未签到", value: row.neverChecked, className: "text-default-500" },
+          {
+            label: "今日待签",
+            value: row.pendingToday,
+            className: row.pendingToday > 0 ? "text-amber-600 dark:text-amber-400" : "text-default-400",
+          },
+        ].map((item) => (
+          <div key={item.label} className="min-w-0">
+            <div className={`num text-lg font-semibold leading-6 ${item.className}`}>{item.value}</div>
+            <div className="truncate text-[11px] text-default-400">{item.label}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export function OverviewPage() {
   const navigate = useNavigate();
   const { user, setUser } = useAuth();
+  const { isDark } = useThemeMode();
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
+  const [runs, setRuns] = useState<RunSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [toggleBusy, setToggleBusy] = useState(false);
   const [activeDetail, setActiveDetail] = useState<RunDetailResponse | null>(null);
-  const [snack, setSnack] = useState<SnackState>({
-    open: false,
-    message: "",
-    severity: "info",
-  });
-
-  const notify = useCallback((message: string, severity: SnackState["severity"]) => {
-    setSnack({ open: true, message, severity });
-  }, []);
+  const [, setTick] = useState(0);
 
   const load = useCallback(
     async (showLoading = true) => {
       if (showLoading) setLoading(true);
       try {
-        const data = await api.getOverview();
+        const [data, runPage] = await Promise.all([
+          api.getOverview(),
+          api.getCheckins({ limit: 100 }).catch(() => null),
+        ]);
         setOverview(data);
+        if (runPage) setRuns(runPage.data);
         setUser(data.user);
         setUpdatedAt(new Date());
         setError(null);
@@ -107,6 +171,11 @@ export function OverviewPage() {
   useEffect(() => {
     void load(true);
   }, [load]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setTick((value) => value + 1), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   const activeRunId = overview?.activeRun?.id ?? null;
 
@@ -142,15 +211,22 @@ export function OverviewPage() {
   }, [activeRunId, setUser]);
 
   const hasData = Boolean(user?.consentGranted && user?.dataUploadedAt);
+  const stats = overview?.roles ?? null;
+  const today = overview?.today ?? null;
+
   const handleCloudToggle = async (cloudEnabled: boolean) => {
     setToggleBusy(true);
     try {
       const result = await api.updateMe({ cloudEnabled });
       setUser(result.user);
       setOverview((current) => (current ? { ...current, user: result.user } : current));
-      notify(cloudEnabled ? "已开启每日云端定时签到" : "已关闭每日云端定时签到", "success");
+      addToast({
+        title: cloudEnabled ? "已开启每日云端定时签到" : "已关闭每日云端定时签到",
+        description: cloudEnabled ? "每日 08:00 自动签到，失败角色 16:00 重试。" : "已启用的角色将不再自动签到。",
+        color: "success",
+      });
     } catch (err) {
-      notify(formatApiError(err), "error");
+      addToast({ title: "操作失败", description: formatApiError(err), color: "danger" });
     } finally {
       setToggleBusy(false);
     }
@@ -165,49 +241,195 @@ export function OverviewPage() {
     return { run, items, done, percent };
   }, [overview, activeDetail]);
 
-  const latestRun = overview?.latestRun ?? null;
-  const today = overview?.today;
-  const stats = overview?.roles;
+  const sortedRuns = useMemo(
+    () => [...runs].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)),
+    [runs],
+  );
+
+  const daily = useMemo(() => {
+    const end = today?.date ?? shanghaiDateKey();
+    const days: string[] = [];
+    for (let i = 13; i >= 0; i -= 1) days.push(addDaysKey(end, -i));
+    const allowed = new Set(days);
+    const map = new Map<string, { success: number; already: number; failed: number; total: number }>();
+    for (const run of runs) {
+      if (!allowed.has(run.runDate)) continue;
+      const current = map.get(run.runDate) ?? { success: 0, already: 0, failed: 0, total: 0 };
+      current.success += run.succeeded;
+      current.already += run.alreadySigned;
+      current.failed += run.failed;
+      current.total += run.succeeded + run.alreadySigned + run.failed;
+      map.set(run.runDate, current);
+    }
+    return days.map((date) => ({
+      date,
+      ...(map.get(date) ?? { success: 0, already: 0, failed: 0, total: 0 }),
+    }));
+  }, [runs, today?.date]);
+
+  const hasTrend = daily.some((day) => day.total > 0);
+
+  const trendOption = useMemo<EChartsOption>(() => {
+    const t = chartTokens(isDark);
+    return {
+      color: [t.success, t.info, t.danger, t.warning],
+      tooltip: {
+        ...baseTooltip(isDark),
+        trigger: "axis",
+        axisPointer: {
+          type: "shadow",
+          shadowStyle: { color: isDark ? "rgba(255,255,255,0.04)" : "rgba(20,24,60,0.04)" },
+        },
+      },
+      legend: {
+        top: 0,
+        right: 0,
+        icon: "roundRect",
+        itemWidth: 10,
+        itemHeight: 10,
+        itemGap: 14,
+        textStyle: { color: t.text, fontSize: 11 },
+      },
+      grid: { left: 6, right: 8, top: 38, bottom: 2, containLabel: true },
+      xAxis: {
+        type: "category",
+        data: daily.map((day) => day.date.slice(5)),
+        axisLine: { lineStyle: { color: t.axisLine } },
+        axisTick: { show: false },
+        axisLabel: { color: t.text, fontSize: 11 },
+      },
+      yAxis: [
+        {
+          type: "value",
+          minInterval: 1,
+          splitLine: { lineStyle: { color: t.split, type: "dashed" } },
+          axisLabel: { color: t.text, fontSize: 11 },
+        },
+        {
+          type: "value",
+          min: 0,
+          max: 100,
+          splitLine: { show: false },
+          axisLabel: { color: t.text, fontSize: 11, formatter: "{value}%" },
+        },
+      ],
+      series: [
+        {
+          name: "成功",
+          type: "bar",
+          stack: "result",
+          barMaxWidth: 18,
+          itemStyle: { borderRadius: [0, 0, 4, 4] },
+          emphasis: { focus: "series" },
+          data: daily.map((day) => day.success),
+        },
+        {
+          name: "已签到",
+          type: "bar",
+          stack: "result",
+          barMaxWidth: 18,
+          itemStyle: { borderRadius: [4, 4, 0, 0] },
+          emphasis: { focus: "series" },
+          data: daily.map((day) => day.already),
+        },
+        {
+          name: "失败",
+          type: "bar",
+          stack: "result",
+          barMaxWidth: 18,
+          itemStyle: { borderRadius: [4, 4, 0, 0] },
+          emphasis: { focus: "series" },
+          data: daily.map((day) => day.failed),
+        },
+        {
+          name: "成功率",
+          type: "line",
+          yAxisIndex: 1,
+          smooth: true,
+          connectNulls: true,
+          symbol: "circle",
+          symbolSize: 6,
+          lineStyle: { width: 2.5 },
+          itemStyle: { borderWidth: 2, borderColor: isDark ? "#12151f" : "#ffffff" },
+          data: daily.map((day) =>
+            day.total > 0 ? Number((((day.success + day.already) / day.total) * 100).toFixed(1)) : null,
+          ),
+          tooltip: { valueFormatter: (value) => `${value}%` },
+        },
+      ],
+    };
+  }, [daily, isDark]);
+
+  const donutOption = useMemo<EChartsOption>(() => {
+    const t = chartTokens(isDark);
+    const s = stats ?? EMPTY_STATS;
+    const data = [
+      { name: "成功", value: s.success, itemStyle: { color: t.success } },
+      { name: "已签到", value: s.alreadySigned, itemStyle: { color: t.info } },
+      { name: "失败", value: s.failed, itemStyle: { color: t.danger } },
+      { name: "未签到", value: s.neverChecked, itemStyle: { color: t.muted } },
+    ].filter((item) => item.value > 0);
+    return {
+      tooltip: {
+        ...baseTooltip(isDark),
+        trigger: "item",
+        formatter: "{b}<br/>{c} 个角色（{d}%）",
+      },
+      legend: {
+        bottom: 0,
+        icon: "circle",
+        itemWidth: 8,
+        itemHeight: 8,
+        itemGap: 14,
+        textStyle: { color: t.text, fontSize: 11 },
+      },
+      title: {
+        text: String(s.total),
+        subtext: "角色总数",
+        left: "center",
+        top: "31%",
+        textStyle: { color: t.strongText, fontSize: 28, fontWeight: 700 },
+        subtextStyle: { color: t.text, fontSize: 11 },
+        itemGap: 2,
+      },
+      series: [
+        {
+          type: "pie",
+          radius: ["62%", "82%"],
+          center: ["50%", "43%"],
+          avoidLabelOverlap: true,
+          itemStyle: { borderColor: t.pieBorder, borderWidth: 3, borderRadius: 6 },
+          label: { show: false },
+          emphasis: { scale: true, scaleSize: 4, label: { show: false } },
+          data,
+        },
+      ],
+    };
+  }, [stats, isDark]);
 
   return (
-    <Stack spacing={2}>
-      <Stack
-        direction={{ xs: "column", sm: "row" }}
-        justifyContent="space-between"
-        alignItems={{ xs: "flex-start", sm: "flex-end" }}
-        spacing={1.5}
-      >
-        <Box>
-          <Typography variant="h1" component="h1">
-            总览
-          </Typography>
-          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
-            <Typography variant="body2" color="text.secondary">
-              今日签到状态与定时任务
-            </Typography>
-            <LastUpdated at={updatedAt} />
-          </Stack>
-        </Box>
-        <Stack direction="row" spacing={1} alignItems="center">
-          <Tooltip title="刷新数据">
-            <span>
-              <Button
-                variant="outlined"
-                color="inherit"
-                size="small"
-                startIcon={<RefreshRoundedIcon />}
-                onClick={() => void load(false)}
-                disabled={loading}
-              >
-                刷新
-              </Button>
-            </span>
-          </Tooltip>
-        </Stack>
-      </Stack>
+    <div className="space-y-5">
+      <PageHeader
+        eyebrow="Overview"
+        title="总览"
+        description="今日签到状态、定时计划与近期趋势"
+        updatedAt={updatedAt}
+        actions={
+          <Button
+            size="sm"
+            variant="bordered"
+            className="border-default-200/80 bg-default-500/[0.04] font-medium"
+            startContent={<RefreshCw size={14} className={loading ? "animate-spin" : ""} />}
+            isDisabled={loading}
+            onPress={() => void load(false)}
+          >
+            刷新数据
+          </Button>
+        }
+      />
 
       {error ? (
-        <ErrorAlert
+        <ErrorState
           error={error}
           title={overview ? "刷新数据失败" : "加载总览失败"}
           onRetry={() => void load(!overview)}
@@ -215,16 +437,22 @@ export function OverviewPage() {
       ) : null}
 
       {overview && !overview.user.consentGranted ? (
-        <Alert
-          severity="warning"
-          action={
-            <Button color="inherit" size="small" onClick={() => navigate("/data")}>
-              查看托管状态
-            </Button>
-          }
-        >
-          尚未同意云端数据托管，无法执行云端签到。请在 EndProtocol 客户端中同意托管并上传数据。
-        </Alert>
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.07] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <ShieldAlert size={16} />
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-foreground">尚未同意云端数据托管</div>
+              <div className="mt-0.5 text-xs leading-5 text-default-500">
+                无法执行云端签到。请在 EndProtocol 客户端中同意托管并上传数据。
+              </div>
+            </div>
+          </div>
+          <Button size="sm" variant="flat" color="warning" onPress={() => navigate("/data")}>
+            查看托管状态
+          </Button>
+        </div>
       ) : null}
 
       {overview &&
@@ -232,374 +460,471 @@ export function OverviewPage() {
       overview.user.consentVersion &&
       overview.requiredConsentVersion &&
       overview.user.consentVersion !== overview.requiredConsentVersion ? (
-        <Alert
-          severity="warning"
-          action={
-            <Button color="inherit" size="small" onClick={() => navigate("/data")}>
-              查看托管状态
-            </Button>
-          }
-        >
-          云端托管条款已更新（当前版本 {overview.requiredConsentVersion}），请在 EndProtocol 客户端中重新上传数据以确认最新条款。
-        </Alert>
+        <div className="flex flex-col gap-3 rounded-2xl border border-amber-500/25 bg-amber-500/[0.07] p-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-400">
+              <AlertTriangle size={16} />
+            </span>
+            <div>
+              <div className="text-sm font-semibold text-foreground">
+                云端托管条款已更新（当前版本 {overview.requiredConsentVersion}）
+              </div>
+              <div className="mt-0.5 text-xs leading-5 text-default-500">
+                请在 EndProtocol 客户端中重新上传数据以确认最新条款。
+              </div>
+            </div>
+          </div>
+          <Button size="sm" variant="flat" color="warning" onPress={() => navigate("/data")}>
+            查看托管状态
+          </Button>
+        </div>
       ) : null}
 
-      {loading && !overview ? <LoadingBlock rows={5} /> : null}
+      {loading && !overview ? (
+        <div className="glass-card rounded-2xl border p-5">
+          <LoadingBlock rows={6} />
+        </div>
+      ) : null}
 
       {overview && progress ? (
-        <Paper variant="outlined" sx={{ p: 2 }}>
-          <Stack
-            direction={{ xs: "column", sm: "row" }}
-            justifyContent="space-between"
-            spacing={1}
-            sx={{ mb: 1.25 }}
-          >
-            <Stack direction="row" spacing={1} alignItems="center">
-              <Typography variant="h2" component="h2">
-                正在执行签到
-              </Typography>
-              <StatusChip status="running" />
-            </Stack>
-            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-              <Typography variant="body2" color="text.secondary">
-                {kindLabels[progress.run.kind]}任务 · 开始于 {formatDateTime(progress.run.startedAt)}
-              </Typography>
-              <Button size="small" onClick={() => navigate(`/runs?open=${progress.run.id}`)}>
+        <section className="glass-card relative overflow-hidden rounded-2xl border border-primary/25 p-5">
+          <div className="pointer-events-none absolute -right-16 -top-20 h-56 w-56 rounded-full bg-primary/20 blur-3xl" />
+          <div className="relative">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/12 text-primary">
+                  <Timer size={17} className="animate-pulse" />
+                </span>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-base font-semibold tracking-tight">正在执行签到</h2>
+                    <StatusChip status="running" />
+                  </div>
+                  <div className="mt-0.5 text-xs text-default-500">
+                    {progress.run.kind === "retry" ? "失败重试" : "定时"}任务 · 开始于{" "}
+                    {formatDateTime(progress.run.startedAt)}
+                  </div>
+                </div>
+              </div>
+              <Button
+                size="sm"
+                variant="flat"
+                color="primary"
+                endContent={<ArrowRight size={14} />}
+                onPress={() => navigate(`/runs?open=${progress.run.id}`)}
+              >
                 查看详情
               </Button>
-            </Stack>
-          </Stack>
-          <LinearProgress variant="determinate" value={progress.percent} sx={{ height: 6, borderRadius: 3 }} />
-          <Stack direction="row" spacing={2} flexWrap="wrap" useFlexGap sx={{ mt: 1 }}>
-            <Typography variant="body2">
-              进度 {progress.done}/{progress.run.total}
-            </Typography>
-            <Typography variant="body2" color="success.main">
-              成功 {progress.run.succeeded}
-            </Typography>
-            <Typography variant="body2" color="secondary.main">
-              已签到 {progress.run.alreadySigned}
-            </Typography>
-            <Typography variant="body2" color={progress.run.failed > 0 ? "error.main" : "text.secondary"}>
-              失败 {progress.run.failed}
-            </Typography>
-          </Stack>
-          {progress.items.length > 0 ? (
-            <Stack spacing={0.5} sx={{ mt: 1.5 }}>
-              {progress.items.slice(-6).reverse().map((item) => (
-                <Stack
-                  key={item.roleKey}
-                  direction="row"
-                  spacing={1}
-                  alignItems="center"
-                  flexWrap="wrap"
-                  useFlexGap
-                >
-                  <StatusChip status={item.status} />
-                  <Typography variant="body2">
-                    {item.nickname || item.roleId}
-                  </Typography>
-                  <Typography variant="caption" color="text.secondary">
-                    {gameLabels[item.game]} · {item.accountUserId}
-                  </Typography>
-                  {item.message ? (
-                    <Typography variant="caption" color="text.secondary" noWrap sx={{ maxWidth: 360 }}>
-                      {item.message}
-                    </Typography>
-                  ) : null}
-                </Stack>
-              ))}
-            </Stack>
-          ) : null}
-        </Paper>
+            </div>
+
+            <div className="mt-4 flex items-center justify-between text-xs text-default-500">
+              <span>
+                进度 <span className="num font-semibold text-foreground">{progress.done}</span> /{" "}
+                <span className="num">{progress.run.total}</span>
+              </span>
+              <span className="num font-semibold text-primary">{progress.percent}%</span>
+            </div>
+            <MiniBar value={progress.percent} className="mt-2 h-2" />
+
+            <div className="mt-3.5 flex flex-wrap gap-x-5 gap-y-1 text-xs">
+              <span className="text-emerald-600 dark:text-emerald-400">成功 {progress.run.succeeded}</span>
+              <span className="text-indigo-600 dark:text-indigo-300">已签到 {progress.run.alreadySigned}</span>
+              <span className={progress.run.failed > 0 ? "text-rose-600 dark:text-rose-400" : "text-default-400"}>
+                失败 {progress.run.failed}
+              </span>
+            </div>
+
+            {progress.items.length > 0 ? (
+              <div className="mt-4 grid gap-2 sm:grid-cols-2">
+                {progress.items
+                  .slice(-6)
+                  .reverse()
+                  .map((item) => (
+                    <div
+                      key={item.roleKey}
+                      className="flex items-center gap-2.5 rounded-xl border hairline bg-default-500/[0.04] px-3 py-2"
+                    >
+                      <StatusChip status={item.status} />
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs font-medium text-foreground">
+                          {item.nickname || item.roleId}
+                        </div>
+                        <div className="truncate text-[11px] text-default-400">
+                          {gameLabels[item.game]} · {item.message || item.accountUserId}
+                        </div>
+                      </div>
+                      <span className="num shrink-0 text-[11px] text-default-400">
+                        {formatDuration(item.durationMs)}
+                      </span>
+                    </div>
+                  ))}
+              </div>
+            ) : null}
+          </div>
+        </section>
       ) : null}
 
       {overview && !hasData ? (
-        <Paper variant="outlined">
+        <section className="glass-card rounded-2xl border">
           <EmptyState
-            icon={<CloudUploadRoundedIcon sx={{ fontSize: 42 }} />}
+            icon={CloudUpload}
             title="尚未上传云端数据"
-            description="请在 EndProtocol 客户端中登录云服务、同意托管并上传账号数据；上传后可在此查看每日 08:00 定时签到。"
+            description="请在 EndProtocol 客户端中登录云服务、同意托管并上传账号数据；上传后可在此查看每日 08:00 定时签到、趋势与角色状态。"
             action={
-              <Button variant="contained" startIcon={<CloudUploadRoundedIcon />} onClick={() => navigate("/data")}>
+              <Button color="primary" size="sm" startContent={<CloudUpload size={15} />} onPress={() => navigate("/data")}>
                 查看托管状态
               </Button>
             }
           />
-        </Paper>
+        </section>
       ) : null}
 
       {overview && stats && (stats.total > 0 || hasData) ? (
-        <Box
-          sx={{
-            display: "grid",
-            gap: 1.25,
-            gridTemplateColumns: {
-              xs: "repeat(2, minmax(0, 1fr))",
-              sm: "repeat(3, minmax(0, 1fr))",
-              lg: "repeat(6, minmax(0, 1fr))",
-            },
-          }}
-        >
-          <StatTile label="角色总数" value={stats.total} />
-          <StatTile label="已启用定时签到" value={stats.cloudSignEnabled} tone="info" />
-          <StatTile label="今日待签到" value={stats.pendingToday} tone="warning" />
-          <StatTile label="最近成功" value={stats.success} tone="success" />
-          <StatTile label="最近已签到" value={stats.alreadySigned} tone="info" />
-          <StatTile label="最近失败" value={stats.failed} tone="error" />
-        </Box>
-      ) : null}
+        <>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
+            <StatCard
+              label="角色总数"
+              value={stats.total}
+              icon={UsersRound}
+              tone="default"
+              hint={`${gameLabels.endfield} ${stats.byGame.endfield.total} · ${gameLabels.arknights} ${stats.byGame.arknights.total}`}
+            />
+            <StatCard
+              label="已启用定时签到"
+              value={stats.cloudSignEnabled}
+              icon={CalendarClock}
+              tone="primary"
+              mutedValue={stats.cloudSignEnabled === 0}
+              hint={`占全部角色 ${formatPercent(stats.total > 0 ? stats.cloudSignEnabled / stats.total : 0)}`}
+            />
+            <StatCard
+              label="今日待签到"
+              value={stats.pendingToday}
+              icon={Clock3}
+              tone="warning"
+              mutedValue={stats.pendingToday === 0}
+              hint={todayProgressLabel(stats)}
+            />
+            <StatCard
+              label="最近成功"
+              value={stats.success}
+              icon={CircleCheckBig}
+              tone="success"
+              mutedValue={stats.success === 0}
+              hint="最近一次签到成功"
+            />
+            <StatCard
+              label="最近已签到"
+              value={stats.alreadySigned}
+              icon={CheckCheck}
+              tone="info"
+              mutedValue={stats.alreadySigned === 0}
+              hint="今日已签到，无需重复"
+            />
+            <StatCard
+              label="最近失败"
+              value={stats.failed}
+              icon={CircleX}
+              tone="danger"
+              mutedValue={stats.failed === 0}
+              hint={stats.failed > 0 ? "将在 16:00 自动重试" : "没有失败角色"}
+            />
+          </div>
 
-      {overview && stats && (stats.total > 0 || hasData) ? (
-        <Box
-          sx={{
-            display: "grid",
-            gap: 2,
-            gridTemplateColumns: { xs: "1fr", lg: "minmax(0, 1.15fr) minmax(0, 1fr)" },
-          }}
-        >
-          <Card variant="outlined">
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              sx={{ px: 2, pt: 1.75, pb: 1 }}
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+            <SectionCard
+              className="xl:col-span-8"
+              title="近 14 日签到趋势"
+              subtitle="按 UTC+8 业务日期汇总每日任务结果，折线为成功率（成功 + 已签到）"
+              icon={History}
+              action={
+                <Button size="sm" variant="light" color="primary" endContent={<ArrowRight size={14} />} onPress={() => navigate("/analytics")}>
+                  数据分析
+                </Button>
+              }
             >
-              <Box>
-                <Typography variant="h2" component="h2">
-                  今日定时签到
-                </Typography>
-                <Typography variant="caption" color="text.secondary">
-                  {today?.date ?? "—"} · Asia/Shanghai (UTC+8)
-                </Typography>
-              </Box>
-              <Tooltip
-                title={
-                  hasData
-                    ? "开启后每日 08:00 自动签到已启用的角色，失败的在 16:00 重试一次"
-                    : "请在 EndProtocol 客户端上传云端数据后才能开启定时签到"
-                }
-              >
-                <span>
-                  <FormControlLabel
-                    sx={{ mr: 0 }}
-                    control={
-                      <Switch
-                        size="small"
-                        checked={Boolean(overview.user.cloudEnabled)}
-                        disabled={!hasData || toggleBusy}
-                        onChange={(event) => void handleCloudToggle(event.target.checked)}
-                        inputProps={{ "aria-label": "云端每日定时签到" }}
-                      />
-                    }
-                    label={
-                      <Typography variant="body2">
-                        {overview.user.cloudEnabled ? "已开启" : "已关闭"}
-                      </Typography>
-                    }
-                  />
-                </span>
-              </Tooltip>
-            </Stack>
-            <Divider />
-            <Box sx={{ p: 2 }}>
+              {hasTrend ? (
+                <EChart option={trendOption} height={292} />
+              ) : (
+                <EmptyState
+                  icon={History}
+                  title="暂无趋势数据"
+                  description="每日 08:00 定时任务执行后，这里会显示近 14 天的成功、已签到、失败与成功率趋势。"
+                />
+              )}
+            </SectionCard>
+
+            <SectionCard
+              className="xl:col-span-4"
+              title="角色签到状态"
+              subtitle="按最近一次签到结果统计全部角色"
+              icon={UsersRound}
+              action={
+                <Button size="sm" variant="light" color="primary" onPress={() => navigate("/roles")}>
+                  管理角色
+                </Button>
+              }
+            >
+              {stats.total > 0 ? (
+                <EChart option={donutOption} height={292} />
+              ) : (
+                <EmptyState icon={UsersRound} title="暂无角色" description="上传包含角色的账号数据后显示分布。" />
+              )}
+            </SectionCard>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+            <SectionCard
+              className="xl:col-span-7"
+              title="今日定时签到"
+              subtitle={`${today?.date ?? "—"} · Asia/Shanghai（UTC+8）`}
+              icon={CalendarClock}
+              action={
+                <Tooltip
+                  content={
+                    hasData
+                      ? "开启后每日 08:00 自动签到已启用的角色，失败的在 16:00 重试一次"
+                      : "请在 EndProtocol 客户端上传云端数据后才能开启定时签到"
+                  }
+                  placement="top"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-default-500">
+                      {overview.user.cloudEnabled ? "已开启" : "已关闭"}
+                    </span>
+                    <Switch
+                      size="sm"
+                      color="primary"
+                      isSelected={Boolean(overview.user.cloudEnabled)}
+                      isDisabled={!hasData || toggleBusy}
+                      onValueChange={(checked) => void handleCloudToggle(checked)}
+                      aria-label="云端每日定时签到"
+                    />
+                  </div>
+                </Tooltip>
+              }
+            >
               {!overview.user.cloudEnabled && hasData ? (
-                <Alert severity="info" sx={{ mb: 1.5 }}>
-                  定时自动签到当前已关闭。
-                </Alert>
+                <div className="mb-3.5 flex items-center gap-2 rounded-xl border border-sky-500/20 bg-sky-500/[0.06] px-3 py-2 text-xs text-sky-700 dark:text-sky-300">
+                  <Info size={14} className="shrink-0" />
+                  定时自动签到当前已关闭，开启后才会在 08:00 自动执行。
+                </div>
               ) : null}
-              <Box
-                sx={{
-                  display: "grid",
-                  gap: 1.25,
-                  gridTemplateColumns: { xs: "1fr", sm: "1fr 1fr" },
-                }}
-              >
+
+              <div className="grid gap-3 sm:grid-cols-2">
                 {[
                   {
                     key: "primary",
-                    title: `主签到 ${overview.schedule.primaryClock}`,
+                    title: "主签到",
+                    clock: overview.schedule.primaryClock,
                     nextAt: overview.schedule.nextPrimaryAt,
                     run: today?.primaryRun ?? null,
                     hint: "为所有已启用定时签到的角色执行签到",
+                    icon: CalendarClock,
+                    accent: "text-indigo-600 dark:text-indigo-300 bg-indigo-500/10",
+                    emptyHint: "开启定时签到后自动运行",
                   },
                   {
                     key: "retry",
-                    title: `失败重试 ${overview.schedule.retryClock}`,
+                    title: "失败重试",
+                    clock: overview.schedule.retryClock,
                     nextAt: overview.schedule.nextRetryAt,
                     run: today?.retryRun ?? null,
                     hint: "仅重试今日主签到失败的角色一次",
+                    icon: RotateCcw,
+                    accent: "text-amber-600 dark:text-amber-300 bg-amber-500/12",
+                    emptyHint: "无失败角色时不会创建任务",
                   },
-                ].map((slot) => (
-                  <Paper key={slot.key} variant="outlined" sx={{ p: 1.5 }}>
-                    <Stack direction="row" justifyContent="space-between" alignItems="center" spacing={1}>
-                      <Typography variant="h3" component="h3">
-                        {slot.title}
-                      </Typography>
-                      {slot.run ? <StatusChip status={slot.run.status} /> : null}
-                    </Stack>
-                    <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.5 }}>
-                      {slot.hint}
-                    </Typography>
-                    <Typography variant="body2" sx={{ mt: 1 }}>
-                      下次执行：{formatDateTime(slot.nextAt)}
-                    </Typography>
-                    {slot.run ? (
-                      <Stack spacing={0.5} sx={{ mt: 0.75 }}>
-                        <Typography variant="body2" color="text.secondary">
-                          今日记录：{kindLabels[slot.run.kind]} · 成功 {slot.run.succeeded} · 已签{" "}
-                          {slot.run.alreadySigned} · 失败 {slot.run.failed} / 共 {slot.run.total}
-                        </Typography>
-                        {slot.run.error ? (
-                          <Typography variant="caption" color="error.main" component="p">
-                            {slot.run.error}
-                          </Typography>
-                        ) : null}
-                        <Box>
-                          <Button size="small" onClick={() => navigate(`/runs?open=${slot.run?.id}`)}>
-                            查看任务详情
-                          </Button>
-                        </Box>
-                      </Stack>
-                    ) : (
-                      <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 0.75 }}>
-                        今日尚未触发（{slot.key === "retry" ? "无失败角色时不会创建任务" : "开启定时签到后自动运行"}）
-                      </Typography>
-                    )}
-                  </Paper>
-                ))}
-              </Box>
-              <Typography variant="caption" color="text.secondary" component="p" sx={{ mt: 1.5 }}>
-                {todayProgressLabel(stats)}
-              </Typography>
-            </Box>
-          </Card>
+                ].map((slot) => {
+                  const SlotIcon = slot.icon;
+                  return (
+                    <div key={slot.key} className="glass-soft flex flex-col rounded-2xl p-4">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`flex h-8 w-8 items-center justify-center rounded-xl ${slot.accent}`}>
+                            <SlotIcon size={15} />
+                          </span>
+                          <div>
+                            <div className="text-sm font-semibold leading-5 text-foreground">{slot.title}</div>
+                            <div className="num text-[11px] text-default-400">{slot.clock} UTC+8</div>
+                          </div>
+                        </div>
+                        {slot.run ? <StatusChip status={slot.run.status} /> : null}
+                      </div>
+                      <p className="mt-2.5 text-[11px] leading-4 text-default-500">{slot.hint}</p>
 
-          <Card variant="outlined">
-            <Stack
-              direction="row"
-              justifyContent="space-between"
-              alignItems="center"
-              sx={{ px: 2, pt: 1.75, pb: 1 }}
+                      <div className="mt-3 flex items-center justify-between rounded-xl bg-default-500/[0.06] px-3 py-2 text-xs">
+                        <span className="text-default-500">下次执行</span>
+                        <span className="num font-medium text-foreground">
+                          {formatShortDateTime(slot.nextAt)}
+                          <span className="ml-1.5 font-normal text-default-400">{formatRelative(slot.nextAt)}</span>
+                        </span>
+                      </div>
+
+                      <div className="mt-3 flex-1">
+                        {slot.run ? (
+                          <div className="space-y-2">
+                            <div className="num flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+                              <span className="text-emerald-600 dark:text-emerald-400">成功 {slot.run.succeeded}</span>
+                              <span className="text-indigo-600 dark:text-indigo-300">已签 {slot.run.alreadySigned}</span>
+                              <span className={slot.run.failed > 0 ? "text-rose-600 dark:text-rose-400" : "text-default-400"}>
+                                失败 {slot.run.failed}
+                              </span>
+                              <span className="text-default-400">/ 共 {slot.run.total}</span>
+                            </div>
+                            {slot.run.error ? (
+                              <div className="break-words rounded-lg bg-rose-500/10 px-2.5 py-1.5 text-[11px] leading-4 text-rose-600 dark:text-rose-300">
+                                {slot.run.error}
+                              </div>
+                            ) : null}
+                            <Button
+                              size="sm"
+                              variant="flat"
+                              color="primary"
+                              className="mt-1"
+                              endContent={<ChevronRight size={13} />}
+                              onPress={() => navigate(`/runs?open=${slot.run?.id}`)}
+                            >
+                              查看任务详情
+                            </Button>
+                          </div>
+                        ) : (
+                          <div className="rounded-xl border border-dashed hairline px-3 py-3 text-[11px] leading-4 text-default-400">
+                            今日尚未触发（{slot.emptyHint}）
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="mt-3.5 flex items-center gap-2 text-xs text-default-500">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    stats.pendingToday > 0 ? "bg-amber-500" : "bg-emerald-500"
+                  }`}
+                />
+                {todayProgressLabel(stats)}
+              </div>
+            </SectionCard>
+
+            <SectionCard
+              className="xl:col-span-5"
+              title="最近任务"
+              subtitle="最近 5 次定时签到与失败重试"
+              icon={History}
+              action={
+                <Button size="sm" variant="light" color="primary" endContent={<ArrowRight size={14} />} onPress={() => navigate("/runs")}>
+                  全部记录
+                </Button>
+              }
+              bodyClassName="space-y-2"
             >
-              <Typography variant="h2" component="h2">
-                角色签到概览
-              </Typography>
-              <Button size="small" onClick={() => navigate("/roles")}>
-                管理角色
+              {sortedRuns.length > 0 ? (
+                sortedRuns.slice(0, 5).map((run) => (
+                  <button
+                    key={run.id}
+                    type="button"
+                    onClick={() => navigate(`/runs?open=${run.id}`)}
+                    className="group flex w-full items-center gap-3 rounded-xl border hairline bg-default-500/[0.035] px-3 py-2.5 text-left transition hover:border-primary/30 hover:bg-primary/[0.05]"
+                  >
+                    <span
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-xl ${
+                        run.status === "completed"
+                          ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                          : run.status === "failed"
+                            ? "bg-rose-500/12 text-rose-600 dark:text-rose-400"
+                            : run.status === "running"
+                              ? "bg-primary/12 text-primary"
+                              : "bg-amber-500/14 text-amber-600 dark:text-amber-400"
+                      }`}
+                    >
+                      {run.status === "completed" ? (
+                        <CircleCheckBig size={15} />
+                      ) : run.status === "failed" ? (
+                        <CircleX size={15} />
+                      ) : run.status === "running" ? (
+                        <Timer size={15} className="animate-pulse" />
+                      ) : (
+                        <AlertTriangle size={15} />
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5">
+                        <KindBadge kind={run.kind} />
+                        <span className="num truncate text-xs font-medium text-foreground">
+                          {formatShortDateTime(run.startedAt)}
+                        </span>
+                      </div>
+                      <div className="num mt-1 flex flex-wrap items-center gap-x-2 text-[11px] text-default-400">
+                        <span className="text-emerald-600 dark:text-emerald-400">成功 {run.succeeded}</span>
+                        <span>已签 {run.alreadySigned}</span>
+                        <span className={run.failed > 0 ? "text-rose-600 dark:text-rose-400" : ""}>
+                          失败 {run.failed}
+                        </span>
+                        <span>· {formatDuration(run.durationMs)}</span>
+                      </div>
+                    </div>
+                    <ChevronRight size={15} className="shrink-0 text-default-300 transition group-hover:translate-x-0.5 group-hover:text-primary" />
+                  </button>
+                ))
+              ) : (
+                <EmptyState
+                  icon={CloudOff}
+                  title="暂无签到记录"
+                  description="每日 08:00 主签到与 16:00 失败重试执行后，这里会显示最近任务。"
+                />
+              )}
+            </SectionCard>
+          </div>
+
+          <SectionCard
+            title="角色签到概览"
+            subtitle="按游戏查看角色最近一次签到结果与今日待签数量"
+            icon={UsersRound}
+            action={
+              <Button size="sm" variant="flat" color="primary" endContent={<ArrowRight size={14} />} onPress={() => navigate("/roles")}>
+                全部角色
               </Button>
-            </Stack>
-            <Divider />
-            <TableContainer>
-              <Table aria-label="按游戏统计角色签到状态">
-                <TableHead>
-                  <TableRow>
-                    <TableCell>游戏</TableCell>
-                    <TableCell align="right">角色</TableCell>
-                    <TableCell align="right">已启用</TableCell>
-                    <TableCell align="right">成功</TableCell>
-                    <TableCell align="right">已签到</TableCell>
-                    <TableCell align="right">失败</TableCell>
-                    <TableCell align="right">未签到</TableCell>
-                    <TableCell align="right">今日待签</TableCell>
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {(["endfield", "arknights"] as Game[]).map((game) => {
-                    const row = stats.byGame[game];
-                    return (
-                      <TableRow key={game} hover>
-                        <TableCell>
-                          <Button
-                            size="small"
-                            sx={{ px: 0, minWidth: 0 }}
-                            onClick={() => navigate(`/roles?game=${game}`)}
-                          >
-                            {gameLabels[game]}
-                          </Button>
-                        </TableCell>
-                        <TableCell align="right">{row.total}</TableCell>
-                        <TableCell align="right">{row.cloudSignEnabled}</TableCell>
-                        <TableCell align="right">{row.success}</TableCell>
-                        <TableCell align="right">{row.alreadySigned}</TableCell>
-                        <TableCell align="right" sx={{ color: row.failed > 0 ? "error.main" : undefined }}>
-                          {row.failed}
-                        </TableCell>
-                        <TableCell align="right">{row.neverChecked}</TableCell>
-                        <TableCell align="right" sx={{ color: row.pendingToday > 0 ? "warning.main" : undefined }}>
-                          {row.pendingToday}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                  <TableRow sx={{ "& td": { fontWeight: 650, borderBottom: 0 } }}>
-                    <TableCell>全部</TableCell>
-                    <TableCell align="right">{stats.total}</TableCell>
-                    <TableCell align="right">{stats.cloudSignEnabled}</TableCell>
-                    <TableCell align="right">{stats.success}</TableCell>
-                    <TableCell align="right">{stats.alreadySigned}</TableCell>
-                    <TableCell align="right" sx={{ color: stats.failed > 0 ? "error.main" : undefined }}>
-                      {stats.failed}
-                    </TableCell>
-                    <TableCell align="right">{stats.neverChecked}</TableCell>
-                    <TableCell align="right" sx={{ color: stats.pendingToday > 0 ? "warning.main" : undefined }}>
-                      {stats.pendingToday}
-                    </TableCell>
-                  </TableRow>
-                </TableBody>
-              </Table>
-            </TableContainer>
-            <Divider />
-            <Stack
-              direction={{ xs: "column", sm: "row" }}
-              justifyContent="space-between"
-              alignItems={{ xs: "flex-start", sm: "center" }}
-              spacing={1}
-              sx={{ px: 2, py: 1.25 }}
-            >
-              <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-                <Typography variant="caption" color="text.secondary">
-                  最近一次任务：
-                </Typography>
-                {latestRun ? (
-                  <>
-                    <StatusChip status={latestRun.status} />
-                    <Typography variant="body2">
-                      {kindLabels[latestRun.kind]} · {formatDateTime(latestRun.startedAt)} · 成功{" "}
-                      {latestRun.succeeded} / 已签 {latestRun.alreadySigned} / 失败 {latestRun.failed} / 共{" "}
-                      {latestRun.total}
-                    </Typography>
-                    <Button size="small" onClick={() => navigate(`/runs?open=${latestRun.id}`)}>
-                      查看详情
-                    </Button>
-                  </>
-                ) : (
-                  <Typography variant="body2" color="text.secondary">
-                    暂无签到记录
-                  </Typography>
-                )}
-              </Stack>
-            </Stack>
-          </Card>
-        </Box>
+            }
+          >
+            <div className="grid gap-3 lg:grid-cols-2">
+              {(["endfield", "arknights"] as Game[]).map((game) => (
+                <GameOverviewCard
+                  key={game}
+                  game={game}
+                  row={stats.byGame[game]}
+                  onOpen={() => navigate(`/roles?game=${game}`)}
+                />
+              ))}
+            </div>
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t hairline pt-3.5 text-xs text-default-500">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" /> 成功 {stats.success}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-indigo-500" /> 已签到 {stats.alreadySigned}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-rose-500" /> 失败 {stats.failed}
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-slate-400/70" /> 未签到 {stats.neverChecked}
+                </span>
+              </div>
+              <span>
+                共 <span className="num font-semibold text-foreground">{stats.total}</span> 个角色 · 已启用{" "}
+                <span className="num font-semibold text-foreground">{stats.cloudSignEnabled}</span> · 今日待签{" "}
+                <span className="num font-semibold text-foreground">{stats.pendingToday}</span>
+              </span>
+            </div>
+          </SectionCard>
+        </>
       ) : null}
 
-
-      <Snackbar
-        open={snack.open}
-        autoHideDuration={snack.severity === "error" ? 7000 : 4000}
-        onClose={() => setSnack((current) => ({ ...current, open: false }))}
-        anchorOrigin={{ vertical: "bottom", horizontal: "center" }}
-      >
-        <Alert
-          onClose={() => setSnack((current) => ({ ...current, open: false }))}
-          severity={snack.severity}
-          variant="filled"
-          sx={{ width: "100%" }}
-        >
-          {snack.message}
-        </Alert>
-      </Snackbar>
-    </Stack>
+      {overview ? <LastUpdated at={updatedAt} /> : null}
+    </div>
   );
 }

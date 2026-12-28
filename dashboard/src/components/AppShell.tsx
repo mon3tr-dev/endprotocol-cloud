@@ -1,234 +1,339 @@
-import DashboardRoundedIcon from "@mui/icons-material/DashboardRounded";
-import HistoryRoundedIcon from "@mui/icons-material/HistoryRounded";
-import LogoutRoundedIcon from "@mui/icons-material/LogoutRounded";
-import ManageAccountsRoundedIcon from "@mui/icons-material/ManageAccountsRounded";
-import MenuRoundedIcon from "@mui/icons-material/MenuRounded";
-import CloudUploadRoundedIcon from "@mui/icons-material/CloudUploadRounded";
-import SettingsRoundedIcon from "@mui/icons-material/SettingsRounded";
-import DarkModeRoundedIcon from "@mui/icons-material/DarkModeRounded";
-import LightModeRoundedIcon from "@mui/icons-material/LightModeRounded";
-import AppBar from "@mui/material/AppBar";
-import Box from "@mui/material/Box";
-import Chip from "@mui/material/Chip";
-import Divider from "@mui/material/Divider";
-import Drawer from "@mui/material/Drawer";
-import IconButton from "@mui/material/IconButton";
-import List from "@mui/material/List";
-import ListItemButton from "@mui/material/ListItemButton";
-import ListItemIcon from "@mui/material/ListItemIcon";
-import ListItemText from "@mui/material/ListItemText";
-import Stack from "@mui/material/Stack";
-import Toolbar from "@mui/material/Toolbar";
-import Tooltip from "@mui/material/Tooltip";
-import Typography from "@mui/material/Typography";
-import useMediaQuery from "@mui/material/useMediaQuery";
-import { useTheme } from "@mui/material/styles";
-import { useState, type ReactNode } from "react";
-import { Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Button, Drawer, DrawerBody, DrawerContent, Tooltip } from "@heroui/react";
+import {
+  Activity,
+  ChartNoAxesCombined,
+  CloudUpload,
+  History,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Moon,
+  Settings,
+  Sun,
+  UsersRound,
+  type LucideIcon,
+} from "lucide-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../AuthContext";
 import { useThemeMode } from "../ThemeModeContext";
-
-const DRAWER_WIDTH = 228;
+import { formatTime, shanghaiDateKey } from "../format";
+import { BrandMark } from "./ui";
 
 interface NavItem {
   label: string;
   path: string;
-  icon: ReactNode;
+  icon: LucideIcon;
+  description: string;
 }
 
 const NAV_ITEMS: NavItem[] = [
-  { label: "总览", path: "/", icon: <DashboardRoundedIcon fontSize="small" /> },
-  { label: "角色", path: "/roles", icon: <ManageAccountsRoundedIcon fontSize="small" /> },
-  { label: "签到记录", path: "/runs", icon: <HistoryRoundedIcon fontSize="small" /> },
-  { label: "云端数据", path: "/data", icon: <CloudUploadRoundedIcon fontSize="small" /> },
-  { label: "设置", path: "/settings", icon: <SettingsRoundedIcon fontSize="small" /> },
+  { label: "总览", path: "/", icon: LayoutDashboard, description: "今日签到与定时任务" },
+  { label: "角色", path: "/roles", icon: UsersRound, description: "角色列表与签到开关" },
+  { label: "签到记录", path: "/runs", icon: History, description: "任务历史与逐角色结果" },
+  { label: "数据分析", path: "/analytics", icon: ChartNoAxesCombined, description: "趋势、分布与耗时" },
+  { label: "云端数据", path: "/data", icon: CloudUpload, description: "托管状态与账号摘要" },
+  { label: "设置", path: "/settings", icon: Settings, description: "资料、安全与外观" },
 ];
 
-export function AppShell() {
-  const theme = useTheme();
-  const isDesktop = useMediaQuery(theme.breakpoints.up("md"));
-  const [mobileOpen, setMobileOpen] = useState(false);
+function NavList({ onNavigate }: { onNavigate?: () => void }) {
+  const location = useLocation();
+  return (
+    <nav className="flex flex-col gap-1" aria-label="主导航">
+      {NAV_ITEMS.map((item) => {
+        const active =
+          item.path === "/" ? location.pathname === "/" : location.pathname.startsWith(item.path);
+        const Icon = item.icon;
+        return (
+          <NavLink
+            key={item.path}
+            to={item.path}
+            onClick={onNavigate}
+            className={`group relative flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition-all duration-200 ${
+              active
+                ? "bg-primary/10 font-semibold text-primary shadow-[inset_0_0_0_1px_rgba(99,102,241,0.16)]"
+                : "font-medium text-default-600 hover:bg-default-500/10 hover:text-foreground"
+            }`}
+          >
+            {active ? (
+              <span className="absolute left-0 top-1/2 h-5 w-[3px] -translate-y-1/2 rounded-r-full bg-primary" />
+            ) : null}
+            <span
+              className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
+                active
+                  ? "bg-primary text-primary-foreground shadow-sm"
+                  : "bg-default-500/10 text-default-500 group-hover:text-foreground"
+              }`}
+            >
+              <Icon size={16} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block leading-5">{item.label}</span>
+            </span>
+            {active ? <span className="h-1.5 w-1.5 rounded-full bg-primary" /> : null}
+          </NavLink>
+        );
+      })}
+    </nav>
+  );
+}
+
+function CloudStatusCard() {
+  const { user } = useAuth();
+  const hasData = Boolean(user?.consentGranted && user?.dataUploadedAt);
+  return (
+    <div className="glass-soft rounded-2xl p-3.5">
+      <div className="flex items-center justify-between">
+        <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-default-400">
+          云端数据
+        </span>
+        <span
+          className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+            hasData
+              ? user?.cloudEnabled
+                ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-300"
+                : "bg-sky-500/12 text-sky-600 dark:text-sky-300"
+              : "bg-amber-500/14 text-amber-600 dark:text-amber-300"
+          }`}
+        >
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              hasData ? (user?.cloudEnabled ? "bg-emerald-500" : "bg-sky-500") : "bg-amber-500"
+            }`}
+          />
+          {hasData ? (user?.cloudEnabled ? "定时签到中" : "已暂停") : "尚未上传"}
+        </span>
+      </div>
+      {user ? (
+        <div className="mt-2.5 flex items-center gap-2">
+          <div className="num rounded-lg bg-default-500/10 px-2 py-1 text-xs font-semibold text-foreground">
+            {user.accountCount} <span className="font-normal text-default-500">账号</span>
+          </div>
+          <div className="num rounded-lg bg-default-500/10 px-2 py-1 text-xs font-semibold text-foreground">
+            {user.roleCount} <span className="font-normal text-default-500">角色</span>
+          </div>
+          {hasData ? (
+            <div className="num rounded-lg bg-default-500/10 px-2 py-1 text-xs font-semibold text-foreground">
+              v{user.dataRevision}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+      <p className="mt-2.5 text-[11px] leading-4 text-default-500 dark:text-default-400">
+        {hasData
+          ? "每日 08:00 自动签到，16:00 仅重试失败角色。"
+          : "请在 EndProtocol 客户端完成授权与上传。"}
+      </p>
+    </div>
+  );
+}
+
+function SidebarInner({ onNavigate }: { onNavigate?: () => void }) {
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center gap-3 px-5 pb-5 pt-5">
+        <BrandMark size={42} />
+        <div className="min-w-0">
+          <div className="truncate text-[15px] font-semibold leading-5 tracking-tight">
+            EndProtocol
+          </div>
+          <div className="mt-0.5 flex items-center gap-1.5">
+            <span className="text-[11px] font-medium uppercase tracking-[0.16em] text-default-400">
+              Cloud
+            </span>
+            <span className="codename-accent-text text-[13px] font-semibold">wafarin</span>
+          </div>
+        </div>
+      </div>
+
+      <div className="flex-1 overflow-y-auto px-3 pb-4">
+        <div className="mb-2 px-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-default-400">
+          工作台
+        </div>
+        <NavList onNavigate={onNavigate} />
+
+        <div className="mt-6 px-1">
+          <div className="rounded-2xl border border-primary/15 bg-gradient-to-br from-primary/[0.08] via-transparent to-rose-500/[0.06] p-3.5">
+            <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+              <Activity size={14} className="text-primary" />
+              签到节奏
+            </div>
+            <div className="mt-2.5 space-y-2 text-[11px] leading-4 text-default-500">
+              <div className="flex items-center justify-between gap-2">
+                <span>主签到</span>
+                <span className="num font-semibold text-foreground">08:00</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>失败重试</span>
+                <span className="num font-semibold text-foreground">16:00</span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span>时区</span>
+                <span className="font-semibold text-foreground">Asia/Shanghai</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="space-y-3 border-t hairline px-4 py-4">
+        <CloudStatusCard />
+        <p className="px-1 text-center text-[10px] leading-4 text-default-400">
+          EndProtocol Cloud · 自托管云端签到
+        </p>
+      </div>
+    </div>
+  );
+}
+
+function Topbar({ onOpenMobile }: { onOpenMobile: () => void }) {
   const location = useLocation();
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const { mode, toggleMode } = useThemeMode();
+  const [clock, setClock] = useState(() => formatTime(Date.now()));
 
-  const drawerContent = (
-    <Box sx={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      <Box sx={{ px: 2, py: 1.75 }}>
-        <Typography
-          variant="overline"
-          sx={{ letterSpacing: "0.14em", color: "primary.main", fontWeight: 700 }}
-        >
-          ENDPROTOCOL
-        </Typography>
-        <Typography variant="h2" sx={{ lineHeight: 1.2 }}>
-          云端签到
-        </Typography>
-      </Box>
-      <Divider />
-      <List component="nav" aria-label="主导航" sx={{ px: 1, py: 1 }}>
-        {NAV_ITEMS.map((item) => {
-          const selected =
-            item.path === "/" ? location.pathname === "/" : location.pathname.startsWith(item.path);
-          return (
-            <ListItemButton
-              key={item.path}
-              selected={selected}
-              onClick={() => {
-                navigate(item.path);
-                setMobileOpen(false);
-              }}
-              sx={{
-                borderRadius: 1.5,
-                mb: 0.25,
-                "&.Mui-selected": {
-                  backgroundColor: "action.selected",
-                  color: "primary.main",
-                },
-              }}
-            >
-              <ListItemIcon sx={{ minWidth: 34, color: selected ? "primary.main" : "inherit" }}>
-                {item.icon}
-              </ListItemIcon>
-              <ListItemText
-                primary={item.label}
-                slotProps={{ primary: { fontSize: "0.875rem", fontWeight: selected ? 700 : 500 } }}
-              />
-            </ListItemButton>
-          );
-        })}
-      </List>
-      <Box sx={{ flexGrow: 1 }} />
-      <Box sx={{ p: 2, borderTop: 1, borderColor: "divider" }}>
-        {user ? (
-          <Stack spacing={1}>
-            <Typography variant="caption" color="text.secondary">
-              云端数据
-            </Typography>
-            {user.consentGranted && user.dataUploadedAt ? (
-              <>
-                <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
-                  <Chip size="small" variant="outlined" label={`${user.accountCount} 账号`} />
-                  <Chip size="small" variant="outlined" label={`${user.roleCount} 角色`} />
-                </Stack>
-                <Chip
-                  size="small"
-                  color={user.cloudEnabled ? "success" : "default"}
-                  variant={user.cloudEnabled ? "filled" : "outlined"}
-                  label={user.cloudEnabled ? "定时签到已开启" : "定时签到已关闭"}
-                />
-              </>
-            ) : (
-              <Typography variant="body2" color="warning.main">
-                尚未上传数据
-              </Typography>
-            )}
-          </Stack>
-        ) : null}
-      </Box>
-    </Box>
+  useEffect(() => {
+    const timer = window.setInterval(() => setClock(formatTime(Date.now())), 15000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const current = NAV_ITEMS.find((item) =>
+    item.path === "/" ? location.pathname === "/" : location.pathname.startsWith(item.path),
   );
 
   return (
-    <Box sx={{ display: "flex", minHeight: "100vh", bgcolor: "background.default" }}>
-      <AppBar
-        position="fixed"
-        sx={{
-          width: isDesktop ? `calc(100% - ${DRAWER_WIDTH}px)` : "100%",
-          ml: isDesktop ? `${DRAWER_WIDTH}px` : 0,
-          zIndex: (t) => t.zIndex.drawer + 1,
-        }}
-      >
-        <Toolbar sx={{ minHeight: 56, gap: 1 }}>
-          {!isDesktop ? (
-            <IconButton
-              edge="start"
-              aria-label="打开导航"
-              onClick={() => setMobileOpen(true)}
-              size="small"
-            >
-              <MenuRoundedIcon />
-            </IconButton>
-          ) : null}
-          <Typography variant="h2" sx={{ flexGrow: 1, fontSize: "0.95rem" }}>
-            EndProtocol Cloud
-          </Typography>
-          {user ? (
-            <Typography
-              variant="body2"
-              color="text.secondary"
-              sx={{ display: { xs: "none", sm: "block" }, maxWidth: 220 }}
-              noWrap
-            >
+    <header className="topbar-glass sticky top-0 z-30 border-b hairline">
+      <div className="flex h-16 items-center gap-3 px-4 sm:px-6 lg:px-8">
+        <Button
+          isIconOnly
+          size="sm"
+          variant="light"
+          className="text-default-600 lg:hidden"
+          aria-label="打开导航"
+          onPress={onOpenMobile}
+        >
+          <Menu size={19} />
+        </Button>
+
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2 text-xs text-default-400">
+            <span className="hidden sm:inline">控制台</span>
+            <span className="hidden text-default-300 sm:inline">/</span>
+            <span className="truncate font-medium text-default-600 dark:text-default-300">
+              {current?.label ?? "总览"}
+            </span>
+          </div>
+          <div className="mt-0.5 hidden truncate text-[11px] text-default-400 sm:block">
+            {current?.description}
+          </div>
+        </div>
+
+        <div className="hidden items-center gap-1.5 rounded-full border hairline bg-default-500/[0.06] px-3 py-1.5 text-[11px] text-default-500 md:flex">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 pulse-dot" />
+          <span className="num font-medium text-foreground">{shanghaiDateKey()}</span>
+          <span className="num">{clock}</span>
+          <span className="text-default-400">UTC+8</span>
+        </div>
+
+        <Tooltip content={mode === "dark" ? "切换浅色主题" : "切换深色主题"} placement="bottom">
+          <Button
+            isIconOnly
+            size="sm"
+            variant="flat"
+            color="default"
+            aria-label="切换主题"
+            onPress={toggleMode}
+          >
+            {mode === "dark" ? <Sun size={16} /> : <Moon size={16} />}
+          </Button>
+        </Tooltip>
+
+        {user ? (
+          <div className="hidden items-center gap-2 rounded-full border hairline bg-default-500/[0.06] py-1 pl-1 pr-3 sm:flex">
+            <span className="flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-br from-rose-500 to-indigo-500 text-xs font-semibold text-white">
+              {(user.displayName || user.email || "U").slice(0, 1).toUpperCase()}
+            </span>
+            <span className="max-w-[160px] truncate text-xs font-medium text-default-600 dark:text-default-300">
               {user.displayName || user.email}
-            </Typography>
-          ) : null}
-          <Tooltip title={mode === "dark" ? "切换浅色主题" : "切换深色主题"}>
-            <IconButton size="small" aria-label="切换主题" onClick={toggleMode}>
-              {mode === "dark" ? (
-                <LightModeRoundedIcon fontSize="small" />
-              ) : (
-                <DarkModeRoundedIcon fontSize="small" />
-              )}
-            </IconButton>
-          </Tooltip>
-          <Tooltip title="退出登录">
-            <IconButton
-              size="small"
-              aria-label="退出登录"
-              onClick={() => {
-                void signOut();
-              }}
-            >
-              <LogoutRoundedIcon fontSize="small" />
-            </IconButton>
-          </Tooltip>
-        </Toolbar>
-      </AppBar>
+            </span>
+          </div>
+        ) : null}
 
-      {isDesktop ? (
+        <Tooltip content="退出登录" placement="bottom">
+          <Button
+            isIconOnly
+            size="sm"
+            variant="flat"
+            color="danger"
+            aria-label="退出登录"
+            onPress={() => {
+              void signOut().then(() => navigate("/login", { replace: true }));
+            }}
+          >
+            <LogOut size={16} />
+          </Button>
+        </Tooltip>
+      </div>
+    </header>
+  );
+}
+
+export function AppShell() {
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  return (
+    <div className="app-shell relative min-h-screen text-foreground">
+      <div className="relative z-10 flex min-h-screen">
+        <aside className="sidebar-glass sticky top-0 hidden h-screen w-[264px] shrink-0 border-r hairline lg:block">
+          <SidebarInner />
+        </aside>
+
         <Drawer
-          variant="permanent"
-          sx={{
-            width: DRAWER_WIDTH,
-            flexShrink: 0,
-            "& .MuiDrawer-paper": {
-              width: DRAWER_WIDTH,
-              boxSizing: "border-box",
-              top: 56,
-              height: "calc(100% - 56px)",
-            },
+          isOpen={mobileOpen}
+          onOpenChange={setMobileOpen}
+          placement="left"
+          size="xs"
+          classNames={{
+            base: "bg-background/95 backdrop-blur-xl",
+            body: "p-0",
           }}
-          open
         >
-          {drawerContent}
+          <DrawerContent>
+            {() => (
+              <DrawerBody className="p-0">
+                <SidebarInner onNavigate={() => setMobileOpen(false)} />
+              </DrawerBody>
+            )}
+          </DrawerContent>
         </Drawer>
-      ) : (
-        <Drawer
-          variant="temporary"
-          open={mobileOpen}
-          onClose={() => setMobileOpen(false)}
-          ModalProps={{ keepMounted: true }}
-          sx={{ "& .MuiDrawer-paper": { width: DRAWER_WIDTH, boxSizing: "border-box" } }}
-        >
-          {drawerContent}
-        </Drawer>
-      )}
 
-      <Box
-        component="main"
-        sx={{
-          flexGrow: 1,
-          minWidth: 0,
-          mt: "56px",
-          width: { md: `calc(100% - ${DRAWER_WIDTH}px)` },
-        }}
-      >
-        <Box sx={{ maxWidth: 1440, mx: "auto", px: { xs: 1.5, sm: 2.5, lg: 3 }, py: { xs: 2, md: 2.5 } }}>
-          <Outlet />
-        </Box>
-      </Box>
-    </Box>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <Topbar onOpenMobile={() => setMobileOpen(true)} />
+          <main className="flex-1">
+            <div className="mx-auto w-full max-w-[1480px] px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-7">
+              <Outlet />
+            </div>
+          </main>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function ShellLink({
+  to,
+  children,
+  className = "",
+}: {
+  to: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  const navigate = useNavigate();
+  return (
+    <button type="button" onClick={() => navigate(to)} className={className}>
+      {children}
+    </button>
   );
 }

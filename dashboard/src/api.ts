@@ -243,3 +243,31 @@ export const api = {
 };
 
 export type { RunKind, RunStatus };
+
+/** 分页拉取签到任务（最多 max 条），用于趋势与数据分析。 */
+export async function fetchAllCheckins(max = 500): Promise<RunSummary[]> {
+  const collected: RunSummary[] = [];
+  let offset = 0;
+  while (collected.length < max) {
+    const limit = Math.min(100, max - collected.length);
+    const page = await api.getCheckins({ limit, offset });
+    collected.push(...page.data);
+    offset += page.data.length;
+    if (page.data.length === 0 || offset >= page.meta.total) break;
+  }
+  return collected;
+}
+
+/** 分页拉取全部角色索引（最多 max 条）。 */
+export async function fetchAllRoles(max = 1000): Promise<RoleView[]> {
+  const collected: RoleView[] = [];
+  let offset = 0;
+  while (collected.length < max) {
+    const limit = Math.min(200, max - collected.length);
+    const page = await api.getRoles({ limit, offset });
+    collected.push(...page.data);
+    offset += page.data.length;
+    if (page.data.length === 0 || offset >= page.meta.total) break;
+  }
+  return collected;
+}

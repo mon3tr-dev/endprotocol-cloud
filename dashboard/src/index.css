@@ -1,0 +1,231 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --app-bg: #f2f4fa;
+  --app-glow-1: rgba(99, 102, 241, 0.2);
+  --app-glow-2: rgba(199, 68, 91, 0.13);
+  --app-glow-3: rgba(50, 67, 163, 0.12);
+  --grid-line: rgba(20, 24, 60, 0.045);
+  --glass-bg: rgba(255, 255, 255, 0.78);
+  --glass-soft: rgba(255, 255, 255, 0.52);
+  --glass-border: rgba(20, 24, 60, 0.08);
+  --glass-highlight: rgba(255, 255, 255, 0.9);
+  --glass-shadow: 0 18px 46px -26px rgba(24, 30, 72, 0.28);
+  --sidebar-top: rgba(255, 255, 255, 0.92);
+  --sidebar-bottom: rgba(244, 246, 253, 0.94);
+  --topbar-bg: rgba(255, 255, 255, 0.74);
+  --brand-gradient: linear-gradient(112deg, #b52f4a 0%, #7c3aed 48%, #3243a3 100%);
+  --brand-soft: linear-gradient(135deg, rgba(199, 68, 91, 0.12), rgba(99, 102, 241, 0.14) 55%, rgba(56, 189, 248, 0.12));
+}
+
+.dark {
+  color-scheme: dark;
+  --app-bg: #070910;
+  --app-glow-1: rgba(99, 102, 241, 0.26);
+  --app-glow-2: rgba(199, 68, 91, 0.18);
+  --app-glow-3: rgba(45, 212, 191, 0.08);
+  --grid-line: rgba(255, 255, 255, 0.026);
+  --glass-bg: rgba(17, 20, 32, 0.74);
+  --glass-soft: rgba(255, 255, 255, 0.035);
+  --glass-border: rgba(255, 255, 255, 0.085);
+  --glass-highlight: rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 22px 56px -28px rgba(0, 0, 0, 0.7);
+  --sidebar-top: rgba(15, 18, 29, 0.9);
+  --sidebar-bottom: rgba(9, 11, 19, 0.95);
+  --topbar-bg: rgba(10, 12, 20, 0.72);
+  --brand-gradient: linear-gradient(112deg, #fb7185 0%, #a78bfa 48%, #60a5fa 100%);
+  --brand-soft: linear-gradient(135deg, rgba(251, 113, 133, 0.14), rgba(129, 140, 248, 0.16) 55%, rgba(56, 189, 248, 0.1));
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  @apply bg-background font-sans text-foreground antialiased;
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(99, 102, 241, 0.28);
+}
+
+/* 背景：柔和品牌光晕 + 细网格，和 EndProtocol 客户端保持同一视觉语言 */
+.app-shell {
+  background-color: var(--app-bg);
+  background-image:
+    radial-gradient(ellipse 60% 46% at 8% -8%, var(--app-glow-1), transparent 70%),
+    radial-gradient(ellipse 54% 42% at 96% 2%, var(--app-glow-2), transparent 70%),
+    radial-gradient(ellipse 50% 44% at 56% 108%, var(--app-glow-3), transparent 75%);
+  background-attachment: fixed;
+}
+
+.app-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background-image:
+    linear-gradient(var(--grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+  background-size: 46px 46px;
+  -webkit-mask-image: radial-gradient(ellipse at 50% 18%, black 10%, transparent 82%);
+  mask-image: radial-gradient(ellipse at 50% 18%, black 10%, transparent 82%);
+}
+
+.glass-card {
+  background-color: var(--glass-bg) !important;
+  border-color: var(--glass-border) !important;
+  backdrop-filter: blur(18px) saturate(135%);
+  -webkit-backdrop-filter: blur(18px) saturate(135%);
+  box-shadow: var(--glass-shadow);
+  position: relative;
+}
+
+.glass-card::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--glass-highlight), transparent);
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+.glass-soft {
+  background: var(--glass-soft);
+  border: 1px solid var(--glass-border);
+}
+
+.sidebar-glass {
+  background: linear-gradient(180deg, var(--sidebar-top), var(--sidebar-bottom));
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+}
+
+.topbar-glass {
+  background: var(--topbar-bg);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+}
+
+.brand-gradient {
+  background-image: var(--brand-gradient);
+}
+
+.brand-text {
+  background-image: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.brand-soft {
+  background-image: var(--brand-soft);
+}
+
+.codename-accent-text {
+  font-family: "Segoe Print", "Segoe UI", cursive;
+  background-image: var(--brand-gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.hairline {
+  border-color: var(--glass-border);
+}
+
+/* 细滚动条 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(120, 130, 170, 0.35) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: rgba(120, 130, 170, 0.32);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* HeroUI 细节微调 */
+.heroui-table th {
+  background: transparent !important;
+}
+
+/* labelPlacement="outside" 的输入框：HeroUI 默认只预留 24px 且标签紧贴输入框。
+   这里给标签留出与上一个字段的间距，并让标签与输入框保持清晰的 6px 间隔。 */
+.field-outside {
+  margin-top: 2.25rem !important;
+}
+
+.field-outside [data-slot="label"] {
+  top: 0 !important;
+  transform: translateY(calc(-100% - 6px)) !important;
+}
+
+/* 带 description 的字段底部留出一点呼吸空间 */
+.field-outside + * {
+  margin-top: 0.25rem;
+}
+
+@keyframes pulse-ring {
+  0% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0.35);
+  }
+  70% {
+    box-shadow: 0 0 0 10px rgba(99, 102, 241, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(99, 102, 241, 0);
+  }
+}
+
+.pulse-dot {
+  animation: pulse-ring 2s infinite;
+}
+
+@keyframes float-slow {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(0, -10px, 0);
+  }
+}
+
+.float-slow {
+  animation: float-slow 7s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulse-dot,
+  .float-slow {
+    animation: none;
+  }
+}
+
+/* 表格横向滚动时隐藏默认白底 */
+.table-scroll {
+  overflow-x: auto;
+}

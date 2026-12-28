@@ -8,10 +8,11 @@ import {
   type ReactNode,
 } from "react";
 
-type ThemeMode = "dark" | "light";
+export type ThemeMode = "dark" | "light";
 
 interface ThemeModeContextValue {
   mode: ThemeMode;
+  isDark: boolean;
   toggleMode: () => void;
   setMode: (mode: ThemeMode) => void;
 }
@@ -34,12 +35,16 @@ export function ThemeModeProvider({ children }: { children: ReactNode }) {
   const [mode, setModeState] = useState<ThemeMode>(readInitialMode);
 
   useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle("dark", mode === "dark");
+    root.style.colorScheme = mode;
+    const meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute("content", mode === "dark" ? "#070910" : "#f2f4fa");
     try {
       localStorage.setItem(STORAGE_KEY, mode);
     } catch {
       // Ignore storage failures.
     }
-    document.documentElement.style.colorScheme = mode;
   }, [mode]);
 
   const setMode = useCallback((next: ThemeMode) => setModeState(next), []);
@@ -48,7 +53,7 @@ export function ThemeModeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const value = useMemo<ThemeModeContextValue>(
-    () => ({ mode, toggleMode, setMode }),
+    () => ({ mode, isDark: mode === "dark", toggleMode, setMode }),
     [mode, toggleMode, setMode],
   );
   return <ThemeModeContext.Provider value={value}>{children}</ThemeModeContext.Provider>;

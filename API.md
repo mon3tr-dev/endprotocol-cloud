@@ -1,6 +1,6 @@
 # EndProtocol Cloud API 指南
 
-EndProtocol Cloud 是一个可自托管的 Cloudflare Worker：提供账户注册/登录（Turnstile 人机验证）、客户端专属数据上传与同步、角色签到索引、定时云端签到（UTC+8 08:00，失败角色 16:00 重试）以及一个只读为主的 MUI 控制台。手动签到已禁用，仅按定时计划执行。
+EndProtocol Cloud 是一个可自托管的 Cloudflare Worker：提供账户注册/登录（Turnstile 人机验证）、客户端专属数据上传与同步、角色签到索引、定时云端签到（UTC+8 08:00，失败角色 16:00 重试）以及一个只读为主的 HeroUI 控制台。手动签到已禁用，仅按定时计划执行。
 
 托管服务（自定义域）：<https://cloud.msk-network.cn>
 
@@ -23,7 +23,7 @@ EndProtocol Cloud 是一个可自托管的 Cloudflare Worker：提供账户注�
 | --- | --- | --- |
 | D1 (`endprotocol-cloud-db`) | `DB` | 账户、密码哈希、会话、角色索引与最近签到状态、签到任务元数据、逐角色结果摘要、审计日志 |
 | R2 (`endprotocol-cloud-data`) | `DATA` | 完整凭据配置、完整签到结果详情、设备指纹缓存 |
-| Workers Static Assets | `ASSETS` | 构建后的 MUI Dashboard 静态文件（SPA fallback） |
+| Workers Static Assets | `ASSETS` | 构建后的 HeroUI Dashboard 静态文件（SPA fallback） |
 
 R2 对象布局：
 
@@ -845,9 +845,9 @@ curl -s -o /dev/null -w '%{http_code}\n' -X DELETE "$BASE/me" \
 
 ---
 
-## 6. Dashboard（MUI）
+## 6. Dashboard（HeroUI + ECharts）
 
-Dashboard 位于 `dashboard/`，使用 React 19 + Vite 7 + MUI 7 + react-router-dom 7，构建输出到 `dashboard/dist/`，由 Worker 静态资源绑定直接提供。
+Dashboard 位于 `dashboard/`，使用 React 19 + HeroUI v2（Tailwind CSS 3 + framer-motion）+ Apache ECharts 6 + Vite 7 + react-router-dom 7，构建输出到 `dashboard/dist/`，由 Worker 静态资源绑定直接提供。
 
 | 路由 | 页面 | 主要操作 |
 | --- | --- | --- |
@@ -855,14 +855,16 @@ Dashboard 位于 `dashboard/`，使用 React 19 + Vite 7 + MUI 7 + react-router-
 | `/` | 总览 | 查看运行中进度、当日 08:00/16:00 任务状态、云端签到总开关、按游戏统计 |
 | `/roles` | 角色 | 搜索（`/` 聚焦）、按游戏/最近状态/云端开关筛选、分页、切换 `cloudSign` |
 | `/runs` | 签到记录 | 按类型/状态筛选、分页、打开任务详情抽屉（自动轮询、逐角色结果、展开上游响应） |
+| `/analytics` | 数据分析 | 14/30/60 日趋势、任务状态分布、35 天签到日历热力图、任务耗时、各游戏/账号角色分布、失败原因排行、洞察提示、导出 CSV |
 | `/data` | 云端数据 | 只读查看脱敏摘要、同意状态、撤回同意并清除云端数据；不支持网站上传或粘贴凭据 |
 | `/settings` | 设置 | 修改显示名称、云端签到开关、修改密码、深色/浅色主题切换、删除账户 |
 
 实现要点：
 
 - Token 存储在 `localStorage`（键 `endprotocol-cloud-token`），收到 `401` 自动清理并跳转登录页。
-- 主题支持深色/浅色切换，偏好保存在 `localStorage`（键 `endprotocol-cloud-theme`）。
-- 表格优先、紧凑布局，覆盖空状态、加载状态、错误重试、最后更新时间提示。
+- 主题支持深色/浅色切换，偏好保存在 `localStorage`（键 `endprotocol-cloud-theme`）；基于 HeroUI 组件与玻璃拟态样式，桌面侧栏 + 移动端抽屉导航。
+- 图表使用按需引入的 Apache ECharts（`Bar` / `Line` / `Pie` + `Grid` / `Tooltip` / `Legend` / `MarkLine`），统一跟随深浅主题配色。
+- 覆盖空状态、骨架加载、错误重试、最后更新时间提示与 Toast 反馈；表格/卡片双视图、分页与筛选。
 - 响应头由 `dashboard/public/_headers` 定义（CSP 允许 `challenges.cloudflare.com`、`X-Frame-Options`、`Referrer-Policy` 等）。
 - 网站不提供账号数据上传入口；`PUT /data` 只由 EndProtocol 桌面客户端携带 `X-EndProtocol-Client` 头发起。
 

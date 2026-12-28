@@ -1,6 +1,4 @@
-import Box from "@mui/material/Box";
-import CircularProgress from "@mui/material/CircularProgress";
-import Typography from "@mui/material/Typography";
+import { Spinner } from "@heroui/react";
 import { Navigate, Outlet, useLocation } from "react-router-dom";
 import { useAuth } from "./AuthContext";
 
@@ -10,21 +8,14 @@ export function ProtectedRoute() {
 
   if (loading) {
     return (
-      <Box
-        sx={{
-          minHeight: "100vh",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: 2,
-        }}
-      >
-        <CircularProgress size={28} />
-        <Typography variant="body2" color="text.secondary">
-          正在验证会话…
-        </Typography>
-      </Box>
+      <div className="app-shell relative flex min-h-screen flex-col items-center justify-center gap-4">
+        <div className="relative z-10 flex flex-col items-center gap-4">
+          <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-black/5 bg-white/85 p-2.5 shadow-glass dark:border-white/10 dark:bg-white/5">
+            <img src="/app-icon.png" alt="EndProtocol" className="h-full w-full object-contain" />
+          </div>
+          <Spinner size="sm" color="primary" label="正在验证会话…" />
+        </div>
+      </div>
     );
   }
 

@@ -1,6 +1,5 @@
-import Alert from "@mui/material/Alert";
-import { useTheme } from "@mui/material/styles";
 import { useEffect, useRef, useState } from "react";
+import { useThemeMode } from "../ThemeModeContext";
 
 interface TurnstileRenderOptions {
   sitekey: string;
@@ -56,7 +55,7 @@ export function TurnstileWidget({ siteKey, action, onToken, onError }: Turnstile
   const containerRef = useRef<HTMLDivElement>(null);
   const onTokenRef = useRef(onToken);
   const onErrorRef = useRef(onError);
-  const { palette } = useTheme();
+  const { mode } = useThemeMode();
   const [loadError, setLoadError] = useState(false);
 
   useEffect(() => {
@@ -78,7 +77,7 @@ export function TurnstileWidget({ siteKey, action, onToken, onError }: Turnstile
         widgetId = window.turnstile.render(containerRef.current, {
           sitekey: siteKey,
           action,
-          theme: palette.mode === "dark" ? "dark" : "light",
+          theme: mode === "dark" ? "dark" : "light",
           callback: (token) => onTokenRef.current(token),
           "expired-callback": () => onTokenRef.current(""),
           "timeout-callback": () => onTokenRef.current(""),
@@ -102,11 +101,15 @@ export function TurnstileWidget({ siteKey, action, onToken, onError }: Turnstile
         }
       }
     };
-  }, [siteKey, action, palette.mode]);
+  }, [siteKey, action, mode]);
 
   if (loadError) {
-    return <Alert severity="error">人机验证组件加载失败，请检查网络或内容安全策略（CSP）后刷新页面。</Alert>;
+    return (
+      <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-3 py-2 text-xs text-rose-600 dark:text-rose-300">
+        人机验证组件加载失败，请检查网络或内容安全策略（CSP）后刷新页面。
+      </div>
+    );
   }
 
-  return <div ref={containerRef} />;
+  return <div ref={containerRef} className="min-h-[65px]" />;
 }
