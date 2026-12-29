@@ -22,7 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
-import EChart, { baseTooltip, chartTokens } from "../components/EChart";
+import { useActiveGame } from "../GameContext";
 import {
   EmptyState,
   ErrorState,
@@ -37,17 +37,13 @@ import {
   StatusChip,
 } from "../components/ui";
 import {
-  addDaysKey,
   formatDateTime,
   formatDuration,
   formatPercent,
   formatRelative,
   formatShortDateTime,
   gameLabels,
-  shanghaiDateKey,
 } from "../format";
-import { useThemeMode } from "../ThemeModeContext";
-import type { EChartsOption } from "echarts";
 import type { Game, OverviewResponse, RoleStats, RunDetailResponse, RunSummary } from "../types";
 
 function todayProgressLabel(stats: RoleStats): string {
@@ -55,16 +51,6 @@ function todayProgressLabel(stats: RoleStats): string {
   if (stats.pendingToday === 0) return "所有已启用角色今日均已执行";
   return `还有 ${stats.pendingToday} 个已启用角色今日尚未执行`;
 }
-
-const EMPTY_STATS: RoleStats = {
-  total: 0,
-  cloudSignEnabled: 0,
-  success: 0,
-  alreadySigned: 0,
-  failed: 0,
-  neverChecked: 0,
-  pendingToday: 0,
-};
 
 function GameOverviewCard({
   game,
@@ -135,7 +121,7 @@ function GameOverviewCard({
 export function OverviewPage() {
   const navigate = useNavigate();
   const { user, setUser } = useAuth();
-  const { isDark } = useThemeMode();
+  const { setActiveGame } = useActiveGame();
 
   const [overview, setOverview] = useState<OverviewResponse | null>(null);
   const [runs, setRuns] = useState<RunSummary[]>([]);
@@ -246,173 +232,11 @@ export function OverviewPage() {
     [runs],
   );
 
-  const daily = useMemo(() => {
-    const end = today?.date ?? shanghaiDateKey();
-    const days: string[] = [];
-    for (let i = 13; i >= 0; i -= 1) days.push(addDaysKey(end, -i));
-    const allowed = new Set(days);
-    const map = new Map<string, { success: number; already: number; failed: number; total: number }>();
-    for (const run of runs) {
-      if (!allowed.has(run.runDate)) continue;
-      const current = map.get(run.runDate) ?? { success: 0, already: 0, failed: 0, total: 0 };
-      current.success += run.succeeded;
-      current.already += run.alreadySigned;
-      current.failed += run.failed;
-      current.total += run.succeeded + run.alreadySigned + run.failed;
-      map.set(run.runDate, current);
-    }
-    return days.map((date) => ({
-      date,
-      ...(map.get(date) ?? { success: 0, already: 0, failed: 0, total: 0 }),
-    }));
-  }, [runs, today?.date]);
-
-  const hasTrend = daily.some((day) => day.total > 0);
-
-  const trendOption = useMemo<EChartsOption>(() => {
-    const t = chartTokens(isDark);
-    return {
-      color: [t.success, t.info, t.danger, t.warning],
-      tooltip: {
-        ...baseTooltip(isDark),
-        trigger: "axis",
-        axisPointer: {
-          type: "shadow",
-          shadowStyle: { color: isDark ? "rgba(255,255,255,0.04)" : "rgba(20,24,60,0.04)" },
-        },
-      },
-      legend: {
-        top: 0,
-        right: 0,
-        icon: "roundRect",
-        itemWidth: 10,
-        itemHeight: 10,
-        itemGap: 14,
-        textStyle: { color: t.text, fontSize: 11 },
-      },
-      grid: { left: 6, right: 8, top: 38, bottom: 2, containLabel: true },
-      xAxis: {
-        type: "category",
-        data: daily.map((day) => day.date.slice(5)),
-        axisLine: { lineStyle: { color: t.axisLine } },
-        axisTick: { show: false },
-        axisLabel: { color: t.text, fontSize: 11 },
-      },
-      yAxis: [
-        {
-          type: "value",
-          minInterval: 1,
-          splitLine: { lineStyle: { color: t.split, type: "dashed" } },
-          axisLabel: { color: t.text, fontSize: 11 },
-        },
-        {
-          type: "value",
-          min: 0,
-          max: 100,
-          splitLine: { show: false },
-          axisLabel: { color: t.text, fontSize: 11, formatter: "{value}%" },
-        },
-      ],
-      series: [
-        {
-          name: "成功",
-          type: "bar",
-          stack: "result",
-          barMaxWidth: 18,
-          itemStyle: { borderRadius: [0, 0, 4, 4] },
-          emphasis: { focus: "series" },
-          data: daily.map((day) => day.success),
-        },
-        {
-          name: "已签到",
-          type: "bar",
-          stack: "result",
-          barMaxWidth: 18,
-          itemStyle: { borderRadius: [4, 4, 0, 0] },
-          emphasis: { focus: "series" },
-          data: daily.map((day) => day.already),
-        },
-        {
-          name: "失败",
-          type: "bar",
-          stack: "result",
-          barMaxWidth: 18,
-          itemStyle: { borderRadius: [4, 4, 0, 0] },
-          emphasis: { focus: "series" },
-          data: daily.map((day) => day.failed),
-        },
-        {
-          name: "成功率",
-          type: "line",
-          yAxisIndex: 1,
-          smooth: true,
-          connectNulls: true,
-          symbol: "circle",
-          symbolSize: 6,
-          lineStyle: { width: 2.5 },
-          itemStyle: { borderWidth: 2, borderColor: isDark ? "#12151f" : "#ffffff" },
-          data: daily.map((day) =>
-            day.total > 0 ? Number((((day.success + day.already) / day.total) * 100).toFixed(1)) : null,
-          ),
-          tooltip: { valueFormatter: (value) => `${value}%` },
-        },
-      ],
-    };
-  }, [daily, isDark]);
-
-  const donutOption = useMemo<EChartsOption>(() => {
-    const t = chartTokens(isDark);
-    const s = stats ?? EMPTY_STATS;
-    const data = [
-      { name: "成功", value: s.success, itemStyle: { color: t.success } },
-      { name: "已签到", value: s.alreadySigned, itemStyle: { color: t.info } },
-      { name: "失败", value: s.failed, itemStyle: { color: t.danger } },
-      { name: "未签到", value: s.neverChecked, itemStyle: { color: t.muted } },
-    ].filter((item) => item.value > 0);
-    return {
-      tooltip: {
-        ...baseTooltip(isDark),
-        trigger: "item",
-        formatter: "{b}<br/>{c} 个角色（{d}%）",
-      },
-      legend: {
-        bottom: 0,
-        icon: "circle",
-        itemWidth: 8,
-        itemHeight: 8,
-        itemGap: 14,
-        textStyle: { color: t.text, fontSize: 11 },
-      },
-      title: {
-        text: String(s.total),
-        subtext: "角色总数",
-        left: "center",
-        top: "31%",
-        textStyle: { color: t.strongText, fontSize: 28, fontWeight: 700 },
-        subtextStyle: { color: t.text, fontSize: 11 },
-        itemGap: 2,
-      },
-      series: [
-        {
-          type: "pie",
-          radius: ["62%", "82%"],
-          center: ["50%", "43%"],
-          avoidLabelOverlap: true,
-          itemStyle: { borderColor: t.pieBorder, borderWidth: 3, borderRadius: 6 },
-          label: { show: false },
-          emphasis: { scale: true, scaleSize: 4, label: { show: false } },
-          data,
-        },
-      ],
-    };
-  }, [stats, isDark]);
-
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Overview"
-        title="总览"
-        description="今日签到状态、定时计划与近期趋势"
+        title="仪表盘"
+        description="今日签到状态、定时计划与最近任务"
         updatedAt={updatedAt}
         actions={
           <Button
@@ -431,7 +255,7 @@ export function OverviewPage() {
       {error ? (
         <ErrorState
           error={error}
-          title={overview ? "刷新数据失败" : "加载总览失败"}
+          title={overview ? "刷新数据失败" : "加载仪表盘失败"}
           onRetry={() => void load(!overview)}
         />
       ) : null}
@@ -629,48 +453,6 @@ export function OverviewPage() {
               mutedValue={stats.failed === 0}
               hint={stats.failed > 0 ? "将在 16:00 自动重试" : "没有失败角色"}
             />
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
-            <SectionCard
-              className="xl:col-span-8"
-              title="近 14 日签到趋势"
-              subtitle="按 UTC+8 业务日期汇总每日任务结果，折线为成功率（成功 + 已签到）"
-              icon={History}
-              action={
-                <Button size="sm" variant="light" color="primary" endContent={<ArrowRight size={14} />} onPress={() => navigate("/analytics")}>
-                  数据分析
-                </Button>
-              }
-            >
-              {hasTrend ? (
-                <EChart option={trendOption} height={292} />
-              ) : (
-                <EmptyState
-                  icon={History}
-                  title="暂无趋势数据"
-                  description="每日 08:00 定时任务执行后，这里会显示近 14 天的成功、已签到、失败与成功率趋势。"
-                />
-              )}
-            </SectionCard>
-
-            <SectionCard
-              className="xl:col-span-4"
-              title="角色签到状态"
-              subtitle="按最近一次签到结果统计全部角色"
-              icon={UsersRound}
-              action={
-                <Button size="sm" variant="light" color="primary" onPress={() => navigate("/roles")}>
-                  管理角色
-                </Button>
-              }
-            >
-              {stats.total > 0 ? (
-                <EChart option={donutOption} height={292} />
-              ) : (
-                <EmptyState icon={UsersRound} title="暂无角色" description="上传包含角色的账号数据后显示分布。" />
-              )}
-            </SectionCard>
           </div>
 
           <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
@@ -895,7 +677,10 @@ export function OverviewPage() {
                   key={game}
                   game={game}
                   row={stats.byGame[game]}
-                  onOpen={() => navigate(`/roles?game=${game}`)}
+                  onOpen={() => {
+                    setActiveGame(game);
+                    navigate("/roles");
+                  }}
                 />
               ))}
             </div>

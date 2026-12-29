@@ -34,6 +34,8 @@ export interface UserRow {
   is_admin: number;
   banned_at: string | null;
   ban_reason: string | null;
+  /** 自定义头像最近一次更新时间（R2 `users/{userId}/avatar`）；为空表示未上传头像。 */
+  avatar_updated_at?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -47,6 +49,8 @@ export interface RoleIndexRow {
   server_id: string;
   nickname: string | null;
   level: number | null;
+  /** 账号头像 URL（来自客户端上传的森空岛头像，或浏览器端懒解析后回写）。 */
+  avatar?: string | null;
   cloud_sign: number;
   last_status: CheckinStatus | null;
   last_run_id: string | null;
@@ -98,11 +102,17 @@ export interface UploadedRole {
   level: number;
   bindingUid: string;
   cloudSign: boolean;
+  /**
+   * 角色是否已在客户端勾选「抽卡记录授权」（u8token）。
+   * 旧客户端/旧云端数据没有该字段时按 true 处理（向后兼容），显式 false 时网页端禁止同步抽卡。
+   */
+  u8Authorized?: boolean;
 }
 
 export interface CloudAccount {
   userId: string;
   nickname: string;
+  avatar?: string;
   cred: string;
   token: string;
   hytoken: string;
@@ -145,9 +155,49 @@ export interface PublicUser {
   banReason: string | null;
   createdAt: string;
   updatedAt: string;
+  /** 自定义头像 URL（相对路径，未上传时为 null） */
+  avatarUrl: string | null;
 }
 
 export interface AuthContext {
   user: UserRow;
   tokenHash: string;
+}
+
+
+/* ------------------------------ 抽卡记录 ------------------------------ */
+
+export interface GachaPoolInfo {
+  poolName: string;
+  poolType: string;
+}
+
+export type GachaRecord = Record<string, unknown>;
+
+export interface GachaDataset {
+  schemaVersion: 1;
+  roleKey: string;
+  roleId: string;
+  game: Game;
+  revision: number;
+  updatedAt: string;
+  updatedBy: string;
+  lastSyncTime: number | null;
+  pools: Record<string, GachaPoolInfo>;
+  records: GachaRecord[];
+  weaponPools: Record<string, GachaPoolInfo>;
+  weaponRecords: GachaRecord[];
+}
+
+export interface GachaSummary {
+  roleKey: string;
+  roleId: string;
+  game: Game;
+  nickname: string | null;
+  revision: number;
+  recordCount: number;
+  weaponRecordCount: number;
+  lastSyncTime: number | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
 }

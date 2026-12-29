@@ -4,6 +4,8 @@ import { sanitizeMessage, sleep } from "./time";
 import type { Env, Game } from "./types";
 
 export const SESSION_INVALID_CODE = 10000;
+/** 森空岛业务码 10002：`用户未登录`，通常表示 cred/token 已过期或与当前会话不匹配。 */
+export const LOGIN_REQUIRED_CODE = 10002;
 export const ATTENDANCE_ALREADY_SIGNED_CODE = 10001;
 export const BAD_REQUEST_CODE = 10001;
 export const CLOCK_SKEW_THRESHOLD_SECONDS = 180;
@@ -73,10 +75,17 @@ export function isBadRequestError(code: number, message: string): boolean {
 export function isSessionInvalid(code: number, message: string): boolean {
   if (code === 0) return false;
   if (isBenignBusinessError(code, message) || isBadRequestError(code, message)) return false;
+  const lower = message.toLowerCase();
+  // 2026-12 线上实测：过期 cred 调游戏数据接口会返回 HTTP 401 + code=10002「用户未登录」，
+  // 而不是 10000「请求异常」。两者都必须视为会话失效，才能触发 hytoken 换 cred 并重试。
+  const loginRequired =
+    code === LOGIN_REQUIRED_CODE &&
+    (message.includes("登录") || lower.includes("login") || lower.includes("not logged"));
   return (
     code === SESSION_INVALID_CODE ||
     message.includes("请求异常") ||
-    message.toLowerCase().includes("unauthorized")
+    lower.includes("unauthorized") ||
+    loginRequired
   );
 }
 
@@ -431,7 +440,7 @@ export async function callSklandApi(
 
     if (kind === "bad_request") return lastFailure;
 
-    if (kind === "session_invalid") {
+    if (kind === "session_invalid" || kind === "auth") {
       if (!credRefreshed && input.hytoken) {
         try {
           const refreshed = await refreshCredentialByHytoken(input.hytoken, fetchImpl);

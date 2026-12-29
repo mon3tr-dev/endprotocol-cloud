@@ -29,20 +29,25 @@ R2 对象布局：
 
 | Key | 内容 |
 | --- | --- |
-| `users/{userId}/profile.json` | 最近一次上传的完整云端配置（含 `cred`/`token`/`hytoken`；仅 EndProtocol 客户端可经 `GET /data/profile` 读取） |
+| `users/{userId}/profile.json` | 最近一次上传的完整云端配置（含 `cred`/`token`/`hytoken` 与账号 `avatar`；仅 EndProtocol 客户端可经 `GET /data/profile` 读取） |
 | `users/{userId}/runs/{runId}.json` | 单次签到任务的完整结果详情（`items` 含上游响应摘要） |
 | `system/did.json` | Skland 设备指纹 `dId` 缓存（全局共享） |
+| `users/{userId}/gacha/{encodeURIComponent(roleKey)}.json` | 单个角色的完整抽卡记录数据集（终末地角色/武器寻访或明日方舟寻访），按 `seqId` 去重与追加合并 |
+| `users/{userId}/avatar` | 用户自定义头像二进制（JPEG/PNG/WebP，≤ 1 MB），仅用于 Cloud 服务展示，与游戏数据无关；随 `users/{userId}/` 前缀一并清理 |
+
+> 旧版本写入的 `users/{userId}/gamedata/*.json` 缓存已废弃：游戏数据改由浏览器直连森空岛拉取并在浏览器内缓存 5 分钟，Worker 不再读写该缓存。
 
 D1 表：
 
 | 表 | 作用 |
 | --- | --- |
-| `users` | 账户、同意状态、上传修订号、账号/角色计数 |
+| `users` | 账户、同意状态、上传修订号、账号/角色计数、自定义头像更新时间 `avatar_updated_at` |
 | `sessions` | Bearer Token 的 SHA-256 哈希，30 天过期 |
 | `role_index` | 每个角色的签到开关、最近一次签到状态/错误/日期，供 Dashboard 与定时任务查询 |
 | `runs` | 签到任务摘要（`schedule` / `retry`；`manual` 仅保留为历史记录），并带 `(user_id, run_date, kind)` 唯一约束 |
 | `run_items` | 任务内逐角色结果（状态、上游 code、消息、耗时） |
 | `audit_log` | 注册、登录、上传、同步读取、开关角色、定时任务跳过等审计事件 |
+| `gacha_index` | 每个角色抽卡数据集的版本与统计（`revision`、记录数、最近同步时间、来源 `client`/`web`），供列表与 Dashboard 展示 |
 
 > 凭据只写入 R2，不会出现在任何 API 响应或请求日志中。`GET /data` 只返回脱敏后的账号摘要与凭据可用状态。
 
@@ -77,7 +82,7 @@ D1 表：
 - 所有 JSON 响应带 `Cache-Control: no-store`。
 - 写操作必须带 `Content-Type: application/json`（GET/DELETE 可选）。
 - 响应头包含：`X-Request-Id`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`；CORS 受 `ALLOWED_ORIGINS` 控制（逗号分隔的来源白名单，示例配置包含自定义域、Tauri 应用来源与本地开发地址）。
-- 客户端限制：`PUT /api/v1/data` 与 `GET /api/v1/data/profile` 必须带请求头 `X-EndProtocol-Client: endprotocol`，否则返回 `403 CLIENT_UPLOAD_REQUIRED`；该头同时在 CORS 允许列表中。网站/浏览器控制台不提供上传入口或明文凭据。
+- 客户端限制：`PUT /api/v1/data` 与 `GET /api/v1/data/profile` 必须带请求头 `X-EndProtocol-Client: endprotocol`，否则返回 `403 CLIENT_UPLOAD_REQUIRED`；该头同时在 CORS 允许列表中。网站/浏览器控制台不提供上传入口。
 - 错误响应统一格式：
 
 ```json
@@ -104,7 +109,7 @@ Authorization: Bearer <token>
 - 服务端只保存 Token 的 SHA-256，不保存明文。
 - Token 缺失/格式错误：`401 UNAUTHORIZED`；不存在/过期/已登出：`401 SESSION_INVALID`。
 - 修改密码会让除当前会话以外的所有会话失效；登出只失效当前 Token。
-- 注册与登录在配置了 `TURNSTILE_SECRET_KEY` 时强制校验 Turnstile：请求体需带 `turnstileToken`，服务端通过 Cloudflare siteverify 校验并核对 `action`（`register` / `login`）。Token 单次使用、约 300 秒有效。
+- 注册与登录在配置了 `TURNSTILE_SECRET_KEY` 时强制校验 Turnstile：请求体需带 `turnstileToken`，服务端通过 Cloudflare siteverify 校验并核对 `action`（`register` / `login` / `avatar`）。Token 单次使用、约 300 秒有效。
 
 ### 2.3 错误码总表
 
@@ -125,8 +130,9 @@ Authorization: Bearer <token>
 | 403 | `FORBIDDEN` | 调用 `/api/v1/admin/*` 但当前用户不是管理员（`is_admin = 0`） |
 | 403 | `ACCOUNT_BANNED` | 账号已被管理员封禁：登录或使用有效会话访问受保护接口时返回，`error` 含封禁原因（如有） |
 | 403 | `REGISTRATION_DISABLED` | 管理员已关闭新账号注册，`POST /api/v1/auth/register` 返回 |
-| 404 | `NOT_FOUND` | API 路径不存在（含未匹配的 `/api/v1/admin/*` 子路径） |
-| 404 | `ROLE_NOT_FOUND` | `PATCH /roles/{roleKey}` 或 `GET /game-data/{roleKey}` 找不到角色 |
+| 404 | `NOT_FOUND` | API 路径不存在（含未匹配的 `/api/v1/admin/*` 子路径）或用户头像不存在（`GET /api/v1/users/{userId}/avatar`） |
+| 404 | `ROLE_NOT_FOUND` | `PATCH /roles/{roleKey}` 或 `/game-data/{roleKey}/*`、`/gacha/roles/{roleKey}*` 找不到角色 |
+| 404 | `ACCOUNT_NOT_FOUND` | `PUT /game-data/accounts/{accountUserId}/avatar` 找不到账号 |
 | 404 | `RUN_NOT_FOUND` | 签到任务不存在或不属于当前用户 |
 | 404 | `USER_NOT_FOUND` | 管理员操作的用户不存在 |
 | 400 | `CANNOT_MODIFY_SELF` | 管理员尝试封禁自己 |
@@ -138,12 +144,17 @@ Authorization: Bearer <token>
 | 405 | `MANUAL_CHECKIN_DISABLED` | 手动签到已禁用，`POST /api/v1/checkins` 返回 405 |
 | 409 | `RUN_IN_PROGRESS` | 已有签到任务正在运行（`details[0].message` 为进行中的 `runId`） |
 | 409 | `AMBIGUOUS_ROLE` | `PATCH /roles/{id}` 只传 `roleId` 时匹配到多个游戏角色，需改用 `game:roleId` |
-| 409 | `DATA_NOT_UPLOADED` | 游戏数据请求时云端尚无 profile 文件 |
-| 409 | `CREDENTIAL_MISSING` | 云端 profile 缺少对应账号/角色、`cred`、签名 `token` 或明日方舟绑定 UID |
-| 413 | `PAYLOAD_TOO_LARGE` | 请求体超过上限（默认 1 MB；`PATCH /roles/{key}` 16 KB） |
+| 409 | `DATA_NOT_UPLOADED` | 游戏数据会话/刷新/头像回写时云端尚无 profile 文件 |
+| 409 | `CREDENTIAL_MISSING` | 云端 profile 缺少对应账号/角色、`cred`、签名 `token`、`hytoken` 或明日方舟绑定 UID |
+| 403 | `GACHA_NOT_AUTHORIZED` | 角色在上传数据中显式 `u8Authorized: false`，拒绝签发抽卡令牌（旧数据缺少该字段按已授权兼容） |
+| 502 | `GACHA_TOKEN_FAILED` | 用 `hytoken` 换取 u8token 失败 |
+| 502 | `GACHA_UPSTREAM_FAILED` | 抽卡上游 webview 端点返回非 2xx 或业务失败 |
+| 504 | `GACHA_UPSTREAM_TIMEOUT` | 抽卡上游 webview 端点请求超时（20s） |
+| 500 | `GACHA_DATA_CORRUPTED` | 云端 R2 抽卡记录文件无法读取或解析 |
+| 413 | `PAYLOAD_TOO_LARGE` | 请求体超过上限（默认 1 MB；`PATCH /roles/{key}` 16 KB；头像文件 1 MB） |
 | 429 | `RATE_LIMITED`（OpenAPI 占位） | 预留的限流响应；当前未启用，OpenAPI 带 `Retry-After` 头声明 |
 | 500 | `DATA_CORRUPTED` | 云端 R2 配置文件无法读取或解析 |
-| 502 | `GAME_DATA_UPSTREAM_ERROR` | 森空岛上游接口请求失败或返回空数据（`details[0].message` 为失败类别） |
+| 502 | `CREDENTIAL_REFRESH_FAILED` | 用 `hytoken` 刷新 `cred`/`token` 失败（hytoken 失效或返回账号不一致） |
 | 503 | `TURNSTILE_UNAVAILABLE` | 调用 Cloudflare Turnstile siteverify 失败或网络异常 |
 | 500 | `INTERNAL_ERROR` | 未捕获的服务端错误 |
 
@@ -164,6 +175,9 @@ Authorization: Bearer <token>
 | `PATCH` | `/api/v1/me` | 是 | 修改显示名称、云端签到开关 |
 | `DELETE` | `/api/v1/me` | 是 | 校验密码后删除账户与全部数据 |
 | `POST` | `/api/v1/me/password` | 是 | 修改密码 |
+| `PUT` | `/api/v1/me/avatar` | 是 | 上传自定义头像（multipart，Turnstile 校验） |
+| `DELETE` | `/api/v1/me/avatar` | 是 | 移除自定义头像 |
+| `GET` | `/api/v1/users/{userId}/avatar` | 否 | 公开读取用户自定义头像（URL 带 `?v=` 版本参数，可长期缓存） |
 | `GET` | `/api/v1/data` | 是 | 脱敏后的云端数据摘要 |
 | `PUT` | `/api/v1/data` | 是 | 同意并上传/覆盖云端数据（仅 EndProtocol 客户端） |
 | `GET` | `/api/v1/data/profile` | 是 | 读取完整云端配置用于覆盖本地（仅 EndProtocol 客户端） |
@@ -174,8 +188,16 @@ Authorization: Bearer <token>
 | `GET` | `/api/v1/checkins` | 是 | 签到任务历史（筛选/分页） |
 | `POST` | `/api/v1/checkins` | 是 | 已禁用：手动签到返回 `405 MANUAL_CHECKIN_DISABLED` |
 | `GET` | `/api/v1/checkins/{runId}` | 是 | 查询签到任务及逐角色结果 |
-| `GET` | `/api/v1/game-data/roles` | 是 | 当前用户角色列表与凭据状态 |
-| `GET` | `/api/v1/game-data/{roleKey}` | 是 | 拉取角色游戏数据（5 分钟 R2 缓存，`?refresh=1` 强刷） |
+| `GET` | `/api/v1/game-data/roles` | 是 | 当前用户角色列表、头像与凭据状态 |
+| `GET` | `/api/v1/game-data/{roleKey}/session` | 是 | 只读下发浏览器直连森空岛所需的 `cred`/`token`（不发起任何上游请求） |
+| `POST` | `/api/v1/game-data/{roleKey}/refresh-credential` | 是 | 用 `hytoken` 做纯 OAuth 换票并写回 profile（仅签发凭据，不请求游戏数据） |
+| `PUT` | `/api/v1/game-data/accounts/{accountUserId}/avatar` | 是 | 回写账号头像（森空岛个人头像）URL，仅更新账号级字段 |
+| `PUT` | `/api/v1/game-data/roles/{roleKey}/avatar` | 是 | 回写单个角色的游戏内头像 URL（只影响该角色） |
+| `GET` | `/api/v1/gacha` | 是 | 当前用户全部角色的抽卡记录摘要 |
+| `GET` | `/api/v1/gacha/roles/{roleKey}` | 是 | 读取某角色的云端抽卡数据集（无数据时 `dataset: null`） |
+| `PUT` | `/api/v1/gacha/roles/{roleKey}` | 是 | 上传抽卡记录：默认按 `seqId` 追加合并，`replaceExisting` 可整体覆盖 |
+| `POST` | `/api/v1/gacha/roles/{roleKey}/token` | 是 | 用 `hytoken` 签发 u8token（仅签发凭据，不读取游戏数据） |
+| `GET` | `/api/v1/gacha/roles/{roleKey}/relay/{endpoint}` | 是 | 同源转发抽卡上游端点（`X-Gacha-Token`，不落盘不缓存） |
 | `GET` | `/api/v1/admin`、`/api/v1/admin/overview` | 管理员 | 全站统计与最近审计事件 |
 | `GET`/`PUT` | `/api/v1/admin/settings` | 管理员 | 读取/修改注册开关 `{registrationEnabled}` |
 | `GET` | `/api/v1/admin/users` | 管理员 | 用户列表（`search`/`status`/分页） |
@@ -281,7 +303,7 @@ Authorization: Bearer <token>
 }
 ```
 
-`PublicUser` 含 `isAdmin`、`banned`、`bannedAt`、`banReason` 字段（注册用户默认非管理员、未封禁）。
+`PublicUser` 含 `isAdmin`、`banned`、`bannedAt`、`banReason` 字段（注册用户默认非管理员、未封禁），以及 `avatarUrl`（自定义头像相对路径，未上传时为 `null`）。
 
 错误：`400 VALIDATION_ERROR`、`400 TURNSTILE_REQUIRED`、`403 REGISTRATION_DISABLED`（管理员关闭注册）、`403 TURNSTILE_FAILED`、`409 EMAIL_TAKEN`、`503 TURNSTILE_UNAVAILABLE`。
 
@@ -327,6 +349,25 @@ Authorization: Bearer <token>
 | `cloudEnabled` | boolean | 是否参与每日 08:00 自动签到（仍需已同意且已上传数据） |
 
 响应 `200`：`{ "user": PublicUser }`。空对象或字段类型错误返回 `400 VALIDATION_ERROR`。
+
+#### `PUT /api/v1/me/avatar`
+
+上传当前用户的自定义头像（仅用于 Cloud 服务展示，与游戏数据获取无关）。请求体为 `multipart/form-data`：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `file` | 文件 | 是 | 头像图片，仅支持 JPEG / PNG / WebP（按文件头魔数校验），不超过 1 MB |
+| `turnstileToken` | string | 条件 | 服务端 `turnstile.enabled = true` 时必填，由 Turnstile 组件生成，`action` 为 `avatar` |
+
+服务端校验通过后覆盖写入 R2 `users/{userId}/avatar`，更新 `users.avatar_updated_at`（同时刷新 `updated_at`），并记录审计 `user.avatar.update`。响应 `200`：`{ "user": PublicUser }`，其中 `avatarUrl` 形如 `/api/v1/users/{userId}/avatar?v=<毫秒时间戳>`（每次更新都会变化，便于缓存击穿）。错误：`400 VALIDATION_ERROR`、`400 TURNSTILE_REQUIRED`、`401 UNAUTHORIZED`、`403 TURNSTILE_FAILED`、`413 PAYLOAD_TOO_LARGE`、`503 TURNSTILE_UNAVAILABLE`。
+
+#### `DELETE /api/v1/me/avatar`
+
+需要认证。删除 R2 `users/{userId}/avatar` 并清空 `users.avatar_updated_at`（`avatarUrl` 变为 `null`），记录审计 `user.avatar.delete`。响应 `200`：`{ "user": PublicUser }`。
+
+#### `GET /api/v1/users/{userId}/avatar`
+
+公开（无需认证）读取用户头像，供 Dashboard 与客户端 `<img>` 直接加载。响应为头像图片二进制，`Content-Type` 为 `image/jpeg` / `image/png` / `image/webp`，`Cache-Control: public, max-age=31536000, immutable`；用户不存在、未上传头像或对象缺失返回 `404 NOT_FOUND`。由于 URL 带 `v` 版本参数，更新头像后 URL 会变化，可安全长期缓存。
 
 #### `POST /api/v1/me/password`
 
@@ -416,6 +457,7 @@ Authorization: Bearer <token>
 | --- | --- | --- | --- |
 | `userId` | string | 是 | 1–128 字符，所有账号间唯一 |
 | `nickname` | string | 否 | ≤ 80 字符 |
+| `avatar` | string | 否 | ≤ 1024 字符；账号头像 URL，仅接受 http/https 链接 |
 | `cred` | string | 条件 | ≤ 8192 字符；`cred` 与 `hytoken` 不能同时为空（云端签到只依赖 `cred`，不再要求 `device_token`） |
 | `token` | string | 否 | ≤ 8192 字符；签名密钥，缺失时若有 `hytoken` 会自动刷新 |
 | `hytoken` | string | 条件 | ≤ 8192 字符；`cred`/`token` 缺失时用于换取新凭据 |
@@ -432,6 +474,7 @@ Authorization: Bearer <token>
 | `nickname` | string | 否 | ≤ 80 字符 |
 | `level` | number | 否 | 0–9999 的有限数字，服务端截断为整数，默认 0 |
 | `cloudSign` | boolean | 否 | 显式值优先；否则由 `autoSignRoleIds` 是否包含 `roleId` 决定；都未提供时默认 `true` |
+| `u8Authorized` | boolean | 否 | 客户端抽卡记录授权开关；显式 `false` 时 `/gacha/roles/{roleKey}/token` 返回 `403 GACHA_NOT_AUTHORIZED`，缺省按已授权兼容 |
 
 其他约束：
 
@@ -779,7 +822,11 @@ Authorization: Bearer <token>
 
 ### 3.8 游戏数据
 
-用于网页端复现 EndProtocol 客户端的数据展示。所有接口都需要登录，仅返回当前用户自己的角色与缓存；凭据不会返回给前端。
+用于网页端复现 EndProtocol 客户端的数据展示。所有接口都需要登录，仅返回当前用户自己的数据。
+
+> **全部在浏览器端请求**：游戏数据（终末地 `card/detail`、明日方舟 `player/info`）、账号头像（`/web/v1/user`）与设备指纹 `dId`（数美 `deviceprofile/v4`）均由 Dashboard **在浏览器中直连上游**拉取，并做 5 分钟内存缓存（刷新按钮强制重新拉取）。Worker **不请求任何游戏数据或指纹数据**，也不代理上游请求、不写入 R2 游戏数据缓存；它只负责登录鉴权、存储凭据、向已登录浏览器下发 `cred`/`token`，以及在凭据失效时用 `hytoken` 完成一次纯 OAuth 换票（`refresh-credential`）。
+>
+> 为完成浏览器端签名请求，`session` 接口会把当前用户自己账号的 `cred` 与签名 `token` 返回给其已登录的浏览器；`hytoken` **永不**返回给浏览器。`refresh-credential` 不调用任何游戏数据接口，仅访问鹰角通行证 OAuth 与森空岛 `generate_cred_by_code`（`as.hypergryph.com` 未开放浏览器跨域，故该凭据签发步骤保留在 Worker）。
 
 #### `GET /api/v1/game-data/roles`
 
@@ -796,6 +843,7 @@ Authorization: Bearer <token>
       "nickname": "管理员",
       "level": 80,
       "accountUserId": "acc_main",
+      "avatar": "https://bbs.hycdn.cn/image/avatar/example.png",
       "credentialStatus": "ready"
     }
   ],
@@ -803,18 +851,11 @@ Authorization: Bearer <token>
 }
 ```
 
-`credentialStatus`：`ready`（有 `cred` 与 `token`）、`refreshable`（有 `hytoken` 可刷新）、`missing`（云端 profile 缺少该账号或凭据）。
+`avatar` 为**角色专属游戏内头像** URL（可能为 `null`）：终末地取 `card/detail` 的 `base.avatarUrl`、明日方舟取 `player/info` 的 `status.avatar.url`，由浏览器解析后回写 `role_index.avatar`。**不会**回退为森空岛账号头像（`profile.accounts[].avatar` 只用于账号级展示）；尚未解析时返回 `null`，角色页会由浏览器直连游戏数据逐个补全（缺失期间显示首字母占位）。与账号头像相同的旧值同样视为历史污染并返回 `null`。`credentialStatus`：`ready`（有 `cred` 与 `token`）、`refreshable`（有 `hytoken` 可刷新）、`missing`（云端 profile 缺少该账号或凭据）。
 
-#### `GET /api/v1/game-data/{roleKey}`
+#### `GET /api/v1/game-data/{roleKey}/session`
 
-按 `roleKey`（如 `endfield:1001`、`arknights:3001`，需 URL 编码冒号可选）拉取游戏数据。
-
-- 先读 R2 缓存 `users/{userId}/gamedata/{sanitized}.json`，5 分钟内直接返回 `cached: true`；`?refresh=1` 跳过缓存强制重新拉取。
-- 缓存未命中时取一次设备指纹 `dId`（整个请求只取一次）并调用上游：
-  - 终末地：`GET /api/v1/game/endfield/card/detail?roleId={roleId}&serverId={serverId}&userId={account.userId}`，`data` 为 `{ "detail": { base, chars, spaceShip, domain, achieve, dungeon, bpSystem, dailyMission, weeklyMission, currentTs, … } }`；
-  - 明日方舟：`GET /api/v1/game/player/info?uid={bindingUid}`，`data` 为 `{ status, chars, charInfoMap, routine, campaign, recruit, tower, building, activity, currentTs, … }`。
-- 若上游调用过程中用 `hytoken` 刷新了凭据，会把新凭据写回 R2 `profile.json`。
-- 拉取结果写入 R2 缓存并返回：
+按 `roleKey`（如 `endfield:1001`、`arknights:3001`，需 URL 编码）获取浏览器端直连森空岛所需的最小会话信息：
 
 ```json
 {
@@ -825,19 +866,152 @@ Authorization: Bearer <token>
     "serverId": "1",
     "nickname": "管理员",
     "level": 80,
-    "accountUserId": "acc_main"
+    "accountUserId": "acc_main",
+    "bindingUid": ""
   },
-  "fetchedAt": "2026-12-28T15:57:59.087Z",
-  "cached": false,
-  "data": { "detail": { "base": {}, "chars": [] } }
+  "account": {
+    "userId": "acc_main",
+    "cred": "<SKLAND_CRED>",
+    "token": "<SKLAND_TOKEN>"
+  }
 }
 ```
 
-错误：`404 ROLE_NOT_FOUND`（角色不在当前用户的 `role_index`）、`409 DATA_NOT_UPLOADED`（R2 无 profile）、`409 CREDENTIAL_MISSING`（缺少账号/角色、`cred`、签名 `token` 或明日方舟 `bindingUid`）、`500 DATA_CORRUPTED`、`502 GAME_DATA_UPSTREAM_ERROR`（上游失败或返回空数据，`details[0].message` 为失败类别）。
+- 该接口只读取 D1 / R2，**不发起任何上游请求**。若账号缺少 `cred` 或 `token` 但存在 `hytoken`，会返回空字符串，由浏览器随后调用 `/refresh-credential` 换取新凭据；连 `hytoken` 也没有时返回 `409 CREDENTIAL_MISSING`。
+- 设备指纹 `dId` 不再由 Worker 下发或申请：浏览器自行向 `https://fp-it.portal101.cn/deviceprofile/v4` 申请并缓存于 `localStorage`（键 `endprotocol-cloud-skland-did`），签名失败时在浏览器端本地轮换后重试；CSP `connect-src` 已允许 `zonai.skland.com` 与 `fp-it.portal101.cn`。
+- 浏览器拿到会话后自行签名并请求上游：
+  - 终末地：`GET https://zonai.skland.com/api/v1/game/endfield/card/detail?roleId={roleId}&serverId={serverId}&userId={account.userId}`，`data` 为 `{ "detail": { base, chars, spaceShip, domain, achieve, dungeon, bpSystem, dailyMission, weeklyMission, currentTs, … } }`；
+  - 明日方舟：`GET https://zonai.skland.com/api/v1/game/player/info?uid={role.bindingUid}`，`data` 为 `{ status, chars, charInfoMap, routine, campaign, recruit, tower, building, activity, currentTs, … }`。
+  - 请求头：`cred`、`dId`、`sign`、`timestamp`、`platform`、`vName`，其中 `sign = md5(hmac_sha256_hex(token, path + query + timestamp + headerJson))`，`headerJson = {"platform":"1","timestamp":"…","dId":"…","vName":"1.45.1"}`。
+
+错误：`404 ROLE_NOT_FOUND`、`409 DATA_NOT_UPLOADED`、`409 CREDENTIAL_MISSING`（缺账号/角色、`cred`、签名 `token` 且无 `hytoken`）、`500 DATA_CORRUPTED`。
+
+#### `POST /api/v1/game-data/{roleKey}/refresh-credential`
+
+浏览器直连上游返回 `HTTP 401` / `code=10000`（请求异常）/ `code=10002`（用户未登录）等会话失效结果，或 `session` 返回空凭据时调用。服务端使用 R2 中的 `hytoken` 走 OAuth grant → `generate_cred_by_code` 换取新 `cred`/`token`，写回 `profile.json` 并返回。这是唯一的凭据签发接口，不访问任何游戏数据接口：
+
+```json
+{
+  "account": { "userId": "acc_main", "cred": "<NEW_CRED>", "token": "<NEW_TOKEN>" }
+}
+```
+
+错误：`404 ROLE_NOT_FOUND`、`409 DATA_NOT_UPLOADED`、`409 CREDENTIAL_MISSING`（无 `hytoken`）、`502 CREDENTIAL_REFRESH_FAILED`（含 hytoken 失效或刷新出的账号与云端账号不一致）。
+
+#### `PUT /api/v1/game-data/accounts/{accountUserId}/avatar`
+
+请求体 `{ "avatar": "https://…" }`（仅接受 http/https，≤1024 字符）。浏览器端通过森空岛 `GET /web/v1/user` 的 `data.user.avatar`（森空岛个人头像，`bbs.hycdn.cn/asset/avatar/…`）解析出账号头像后回写；**只更新** `profile.json` 的 `accounts[].avatar`（仅用于账号级展示，**不再作为角色列表兜底**），不写入 `role_index.avatar`，返回 `{ "accountUserId": "…", "avatar": "https://…" }`。错误：`400 VALIDATION_ERROR`、`404 ACCOUNT_NOT_FOUND`、`409 DATA_NOT_UPLOADED`。
+
+#### `PUT /api/v1/game-data/roles/{roleKey}/avatar`
+
+请求体 `{ "avatar": "https://…" }`（仅接受 http/https，≤1024 字符）。浏览器拉取该角色的游戏数据后解析出**角色专属头像**（终末地 `detail.base.avatarUrl`；明日方舟 `status.avatar.url`）回写，只更新 `role_index.avatar` 中该 `role_key` 对应的一行，不影响同账号其它角色，也不修改 `profile.json`。返回 `{ "roleKey": "…", "avatar": "https://…" }`。错误：`400 VALIDATION_ERROR`、`404 ROLE_NOT_FOUND`。
 
 ---
 
-### 3.9 管理员后台
+### 3.9 抽卡记录
+
+云端按角色保存完整抽卡记录（与客户端本地 `gacha_records_*.json` / `gacha_weapon_records_*.json` / `arknights_gacha_records_*.json` 结构一致）。每个角色一份数据集存放在 R2 `users/{userId}/gacha/{encodeURIComponent(roleKey)}.json`，D1 `gacha_index` 只保存版本与统计元数据。
+
+`GachaDataset` 结构：
+
+```json
+{
+  "schemaVersion": 1,
+  "roleKey": "endfield:1001",
+  "roleId": "1001",
+  "game": "endfield",
+  "revision": 3,
+  "updatedAt": "2026-12-29T10:00:00.000Z",
+  "updatedBy": "web",
+  "lastSyncTime": 1798454400000,
+  "pools": { "pool-1": { "poolName": "角色寻访", "poolType": "E_CharacterGachaPoolType_Standard" } },
+  "records": [
+    { "kind": "draw", "poolId": "pool-1", "poolName": "角色寻访", "nameText": "……", "gachaTs": "1798454400000", "seqId": "100", "charId": "…", "charName": "…", "rarity": 6, "isNew": true }
+  ],
+  "weaponPools": {},
+  "weaponRecords": [
+    { "kind": "draw", "poolId": "wp-1", "poolName": "武器寻访", "nameText": "……", "gachaTs": "1798454400000", "seqId": "200", "weaponId": "…", "weaponName": "…", "weaponType": "…", "rarity": 6, "isNew": true }
+  ]
+}
+```
+
+- 终末地：`records` 为角色寻访、`weaponRecords` 为武器寻访；明日方舟只有 `records`（`rarity` 已 +1 等于星数，`seqId` 合成为 `{poolId}|{gachaTs}|{pos}`），`weaponPools` / `weaponRecords` 会被忽略并始终保持为空。
+- 每条记录以 `seqId` 为唯一身份；服务端会清洗字段并丢弃未知字段与空字符串。
+- 角色必须已存在于 `role_index`（即已通过 `PUT /api/v1/data` 上传），`roleKey = "{game}:{roleId}"`。
+
+合并与冲突语义（`PUT` 时）：
+
+| 情况 | 默认行为 | `conflictPolicy: "incoming"` |
+| --- | --- | --- |
+| 传入 `seqId` 在云端不存在 | 新增（`addedRecords` / `addedWeaponRecords`） | 同左 |
+| 同 `seqId` 内容一致 | 不变（`unchangedRecords`） | 同左 |
+| 同 `seqId` 内容不同，且仅云端缺失字段可补齐 | 补齐缺失字段并记录 `merged` 冲突 | 同左 |
+| 同 `seqId` 字段真实分歧 | 保留云端旧值，记录 `existing` 冲突 | 采用传入值并记录 `incoming` 冲突（`overwritten: true`） |
+| 传入缺少云端已有 `seqId` | 保留云端记录（`retainedExistingRecords`） | 同左 |
+| `replaceExisting: true` | 以传入集合整体覆盖，缺少的云端记录计入 `removedExistingRecords`，同 `seqId` 分歧按 `incoming` 处理 | 同左 |
+
+`merge.conflicts` 最多返回 50 条（超出时 `conflictsTruncated` 为 `true`），`conflictCount` 为冲突总数。`revision` 仅在记录或元数据发生变化时 +1；无变更时不写 R2/D1，`merge.changed` 为 `false`。
+
+#### `GET /api/v1/gacha`
+
+返回当前用户全部角色的抽卡摘要：`{ "data": GachaSummary[] }`。字段：`roleKey`、`roleId`、`game`、`nickname`、`revision`、`recordCount`、`weaponRecordCount`、`lastSyncTime`、`updatedAt`、`updatedBy`；尚未同步过抽卡记录的角色 `revision` 为 `0`。
+
+#### `GET /api/v1/gacha/roles/{roleKey}`
+
+返回 `{ role, summary, dataset }`；云端尚无该角色数据集时 `dataset` 为 `null`。角色不存在返回 `404 ROLE_NOT_FOUND`。
+
+#### `PUT /api/v1/gacha/roles/{roleKey}`
+
+请求体上限 8 MB：
+
+| 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `source` | string | 否 | `client` 或 `web`；缺省由 `X-EndProtocol-Client: endprotocol` 头判定，否则为 `web` |
+| `lastSyncTime` | number\|null | 否 | 最近一次向游戏拉取的时间（毫秒），非负；非替换合并时取最大值 |
+| `pools` | object | 否 | `poolId -> { poolName, poolType }`，最多 500 项 |
+| `records` | object[] | 否 | 角色寻访记录，最多 50,000 条，`seqId` 不可重复 |
+| `weaponPools` | object | 否 | 武器卡池表，最多 500 项 |
+| `weaponRecords` | object[] | 否 | 武器寻访记录，最多 50,000 条 |
+| `conflictPolicy` | string | 否 | `existing`（默认）或 `incoming` |
+| `replaceExisting` | boolean | 否 | 默认 `false`；`true` 时整体覆盖云端已有记录与卡池 |
+
+响应 `200`：`{ role, summary, dataset, merge }`，其中 `merge`：
+
+```json
+{
+  "addedRecords": 2, "addedWeaponRecords": 0,
+  "updatedRecords": 0, "updatedWeaponRecords": 0,
+  "unchangedRecords": 100, "unchangedWeaponRecords": 0,
+  "retainedExistingRecords": 0, "retainedExistingWeaponRecords": 0,
+  "removedExistingRecords": 0, "removedExistingWeaponRecords": 0,
+  "conflictCount": 0, "conflicts": [], "conflictsTruncated": false,
+  "replaced": false, "changed": true
+}
+```
+
+发生变更时记录审计 `gacha.upload`。校验错误返回 `400 VALIDATION_ERROR`（`details` 含字段路径与原因）。
+
+#### `POST /api/v1/gacha/roles/{roleKey}/token`
+
+用云端保存的 `hytoken` 换取 u8token（只签发凭据，不请求任何游戏数据），响应 `{ role, token }`。角色缺少 `bindingUid` 或 `hytoken` 返回 `409 CREDENTIAL_MISSING`；上传数据中显式 `u8Authorized: false` 返回 `403 GACHA_NOT_AUTHORIZED`；换取失败返回 `502 GACHA_TOKEN_FAILED`。
+
+#### `GET /api/v1/gacha/roles/{roleKey}/relay/{endpoint}`
+
+供 Dashboard 在浏览器端同步抽卡记录使用的同源转发（上游 webview 域名不返回跨域头，Worker 不缓存、不落盘，只透传）。请求头 `X-Gacha-Token` 传入上述 u8token。允许的 `endpoint` 与查询参数白名单：
+
+| 游戏 | `endpoint` | 转发上游路径 | 允许的查询参数 |
+| --- | --- | --- | --- |
+| endfield | `meta` | `/api/record/char/meta` | 无 |
+| endfield | `char` | `/api/record/char` | `pool_type`、`pool_id`、`seq_id` |
+| endfield | `weapon` | `/api/record/weapon` | `seq_id` |
+| arknights | `cate` | `/api/gacha/cate` | 无 |
+| arknights | `history` | `/api/gacha/history` | `category`、`gachaTs`、`pos` |
+
+成功时原样返回上游解析后的 JSON；上游非 2xx 或业务失败返回 `502 GACHA_UPSTREAM_FAILED`，超时（20s）返回 `504 GACHA_UPSTREAM_TIMEOUT`，不在白名单的 `endpoint` 返回 `404 NOT_FOUND`。浏览器端按 `seqId` / `category` 逐页拉取并归一化后，通过 `PUT /api/v1/gacha/roles/{roleKey}`（`source: "web"`）写回云端。
+
+---
+
+### 3.10 管理员后台
 
 以下接口均要求 `users.is_admin = 1`，否则 `403 FORBIDDEN`；被封禁的管理员也无法通过认证。管理员不能封禁/删除自己，也不能封禁/删除其他管理员。管理操作写入 `audit_log`（`user_id` 为操作管理员，`detail` 为 JSON 字符串）。
 
@@ -1010,24 +1184,40 @@ Dashboard 位于 `dashboard/`，使用 React 19 + HeroUI v2（Tailwind CSS 3 + f
 | 路由 | 页面 | 主要操作 |
 | --- | --- | --- |
 | `/login` | 登录/注册 | 邮箱密码登录、注册、Turnstile 人机验证、查看服务状态与计划时间 |
-| `/` | 总览 | 查看运行中进度、当日 08:00/16:00 任务状态、云端签到总开关、按游戏统计 |
-| `/roles` | 角色 | 搜索（`/` 聚焦）、按游戏/最近状态/云端开关筛选、分页、切换 `cloudSign` |
-| `/runs` | 签到记录 | 按类型/状态筛选、分页、打开任务详情抽屉（自动轮询、逐角色结果、展开上游响应） |
-| `/analytics` | 数据分析 | 14/30/60 日趋势、任务状态分布、35 天签到日历热力图、任务耗时、各游戏/账号角色分布、失败原因排行、洞察提示、导出 CSV |
-| `/data` | 云端数据 | 只读查看脱敏摘要、同意状态、撤回同意并清除云端数据；不支持网站上传或粘贴凭据 |
-| `/gamedata` | 游戏数据 | 选择角色后展示终末地（角色/武器/技能/天赋/帝江号/地区建设/奖章）或明日方舟（干员/基建/日程/活动）数据；支持 5 分钟缓存与手动强制刷新 |
-| `/admin` | 管理后台 | 仅管理员可见：总览、注册开关、用户搜索/封禁/解封/删除与详情、全站角色与签到监管、审计日志 |
-| `/settings` | 设置 | 修改显示名称、云端签到开关、修改密码、深色/浅色主题切换、删除账户 |
+| `/` | 仪表盘 | 查看运行中进度、当日 08:00/16:00 任务状态、云端签到总开关、最近任务与按游戏角色概览 |
+| `/roles` | 角色 | 按当前游戏（侧栏游戏开关）展示角色；搜索（`/` 聚焦）、按最近状态/云端开关筛选、分页、切换 `cloudSign` |
+| `/runs` | 签到记录 | 按类型/状态筛选、分页、打开任务详情抽屉（自动轮询、逐角色结果、展开上游响应）；不受游戏开关影响 |
+| `/analytics` | 数据分析 | 14/30/60 日趋势、任务状态分布、35 天签到日历热力图、任务耗时、各游戏/账号角色分布、失败原因排行、洞察提示、导出 CSV；不受游戏开关影响 |
+| `/data` | 服务状态 | 只读查看脱敏摘要、同意状态、撤回同意并清除云端数据；不支持网站上传或粘贴凭据，不受游戏开关影响 |
+| `/game-data` | 游戏数据 · 总览 | 选择（当前游戏的）角色后展示玩家信息与概况；浏览器端直连森空岛拉取，5 分钟缓存与手动强制刷新 |
+| `/game-data/characters` | 游戏数据 · 干员 | 干员列表、搜索与筛选、详情弹窗（终末地含武器/技能/天赋；明日方舟含技能/模组） |
+| `/game-data/spaceship` | 终末地 · 帝江号 | 舱室等级与派驻干员的心情、信赖状态 |
+| `/game-data/domain` | 终末地 · 地区 | 据点等级、调度券库存与驻守干员 |
+| `/game-data/medals` | 终末地 · 奖章 | 成就奖章收集与分类 |
+| `/game-data/building` | 明日方舟 · 基建 | 无人机、设施排班、干员心情/疲劳与会客室、办公室、训练室状态 |
+| `/game-data/recruitment` | 明日方舟 · 公开招募 | 招募位状态与完成倒计时 |
+| `/game-data/activities` | 明日方舟 · 活动进度 | 限时活动关卡通关进度 |
+| `/admin` | 管理员面板 · 总览 | 独立管理员壳层（与普通用户面板完全分开，不含游戏开关与个人导航）：全站统计、注册开关、审计摘要 |
+| `/admin/users` | 管理员面板 · 用户管理 | 用户搜索/筛选、详情、封禁/解封、永久删除 |
+| `/admin/roles` | 管理员面板 · 角色监管 | 全站角色、云端签到开关与最近签到结果 |
+| `/admin/runs` | 管理员面板 · 签到记录 | 全站签到任务与逐角色结果 |
+| `/admin/audit` | 管理员面板 · 审计日志 | 管理员操作留痕查询 |
+| `/settings` | 设置 | 修改显示名称、上传/移除自定义头像（Turnstile 验证）、云端签到开关、修改密码、深色/浅色主题切换、删除账户 |
 
 实现要点：
 
 - Token 存储在 `localStorage`（键 `endprotocol-cloud-token`），收到 `401` 自动清理并跳转登录页。
 - 主题支持深色/浅色切换，偏好保存在 `localStorage`（键 `endprotocol-cloud-theme`）；基于 HeroUI 组件与玻璃拟态样式，桌面侧栏 + 移动端抽屉导航。
+- 界面与本地客户端保持一致：侧栏账户卡片、品牌区、玻璃卡片、`PageHeader` 标题层级与主色调（`#fafafa` / `#171717` / `#6366f1`）。不同栏目拆分到独立页面；游戏数据按本地客户端的栏目拆分（终末地：总览/干员/帝江号/地区/奖章；明日方舟：总览/干员/基建/公开招募/活动进度），不再把所有内容堆在同一个长页面。
+- 侧栏「当前游戏」分段开关（`endfield` / `arknights`，`localStorage` 键 `endprotocol-cloud-active-game`）只作用于「角色」与游戏数据页面（并决定侧栏显示哪些游戏专属栏目）；仪表盘、签到记录、数据分析、服务状态、设置均不受影响。管理员面板使用独立壳层与路由，不渲染游戏开关。
+- **管理员面板与普通用户面板分开**：管理员同时保留普通用户身份，`/` 等路由仍是其个人面板；`/admin/*` 使用独立的 `AdminLayout`（深色管理侧栏、独立顶栏、独立导航与「返回用户面板」入口），各管理栏目拆分到独立路由，不再复用普通侧栏的页签布局。
 - 图表使用按需引入的 Apache ECharts（`Bar` / `Line` / `Pie` + `Grid` / `Tooltip` / `Legend` / `MarkLine`），统一跟随深浅主题配色。
 - 覆盖空状态、骨架加载、错误重试、最后更新时间提示与 Toast 反馈；表格/卡片双视图、分页与筛选。
-- 响应头由 `dashboard/public/_headers` 定义（CSP 允许 `challenges.cloudflare.com`、`X-Frame-Options`、`Referrer-Policy` 等）。
+- 响应头由 `dashboard/public/_headers` 定义（CSP `connect-src` 允许 `zonai.skland.com` 与 `fp-it.portal101.cn`，并允许 `challenges.cloudflare.com`；含 `X-Frame-Options`、`Referrer-Policy` 等）。
 - 网站不提供账号数据上传入口；`PUT /data` 只由 EndProtocol 桌面客户端携带 `X-EndProtocol-Client` 头发起。
-- 「游戏数据」与「管理后台」入口按权限显示：非管理员访问 `/admin` 会被重定向回首页；游戏数据页只调用 `/api/v1/game-data/*`，不会在浏览器接触明文凭据。
+- 「管理面板」入口仅管理员可见：非管理员访问 `/admin` 会被重定向回首页；管理员可从普通面板侧栏进入独立管理面板，并在管理面板中返回用户面板。游戏数据页在浏览器端直连森空岛拉取数据（5 分钟内存缓存），设备指纹 `dId` 与头像解析同样由浏览器直连上游完成；Cloudflare Worker 在面板链路上不请求任何外部数据接口，只负责鉴权、读取/下发 `cred`/`token`，以及用 `hytoken` 做纯 OAuth 换票的凭据签发（`refresh-credential`）；`hytoken` 始终留在服务端。角色/账号头像均只保存 URL 字符串、不保存图片二进制：账号头像来自上传时保存的 `avatar` 或浏览器通过 `/web/v1/user` 解析后回写，仅用于账号级展示；角色头像由浏览器从各自游戏数据中解析（终末地 `base.avatarUrl` / 明日方舟 `status.avatar.url`）并按 `roleKey` 单独回写。角色页（`/roles`）与签到记录角色明细在缺少角色头像时由浏览器直连游戏数据逐个解析，**绝不拿森空岛账号头像当角色头像**。
+- **图片全部交由客户端加载**：Worker 不代理、不缓存、不转存任何图片（头像、干员立绘、图标等均不落 R2/D1）。页面内所有远端图片统一经 `SmartImage` 以 `<img loading="lazy" decoding="async" referrerPolicy="no-referrer">` 由浏览器直连源站，CSP `img-src` 为 `'self' data: https:`；静态资源仅对 `/*.js` 设置长缓存，图片不设服务端缓存。
+- **`Referrer-Policy` 必须是 `no-referrer`**（`dashboard/public/_headers` 与 `dashboard/index.html` 的 `<meta name="referrer">` 双保险）。图源 `bbs.hycdn.cn` / `web.hycdn.cn` 按 Referer ACL 拒绝控制台域名（带 `Referer: https://cloud.msk-network.cn/` 直接 403 `denied by Referer ACL`），不仅 `<img>` 受影响，**ECharts canvas 内 `new Image()` 加载的干员/武器头像同样遵循文档的 Referrer 策略**——若改回 `strict-origin-when-cross-origin` 等会发送站外 Referer 的策略，寻访保底图里的六星头像会全部退回首字占位（且不会有任何报错）。
 - 登录/注册页会读取 `/api/v1/health` 的 `registration.enabled`：注册关闭时隐藏注册 Tab 并展示提示。
 
 ---
@@ -1086,7 +1276,7 @@ npx wrangler d1 execute endprotocol-cloud-db --remote \
   --command "UPDATE users SET is_admin = 1 WHERE email = 'admin@example.com'"
 ```
 
-D1 迁移：`0001_init.sql` 初始化基础表；`0002_admin_and_settings.sql` 为 `users` 增加 `is_admin`、`banned_at`、`ban_reason`（及 `idx_users_banned`），并创建 `site_settings` 表（默认 `registration_enabled = '1'`）。
+D1 迁移：`0001_init.sql` 初始化基础表；`0002_admin_and_settings.sql` 为 `users` 增加 `is_admin`、`banned_at`、`ban_reason`（及 `idx_users_banned`），并创建 `site_settings` 表（默认 `registration_enabled = '1'`）；`0003_role_avatar.sql` 为 `role_index` 增加 `avatar` 列（角色专属游戏内头像 URL；缺失为 `NULL`，绝不用森空岛账号头像兜底，由浏览器在角色页/游戏数据页直连游戏数据解析后回写）。
 
 资源配置位于本地 `wrangler.jsonc`（已 gitignore，模板为 `wrangler.example.jsonc`）：
 
@@ -1114,5 +1304,8 @@ D1 迁移：`0001_init.sql` 初始化基础表；`0002_admin_and_settings.sql` �
 - 管理员权限由 `users.is_admin` 控制，只能通过 D1 SQL 授予（无自助提权接口）；`/api/v1/admin/*` 全部经 `requireAdmin` 校验。
 - 封禁立即删除该用户全部会话并使其登录返回 `403 ACCOUNT_BANNED`；定时任务查询候选用户时排除 `banned_at IS NOT NULL`。管理员不能被封禁或删除，也不能删除自己。
 - 新账号注册开关存于 `site_settings.registration_enabled`，读取异常时回退为开放；关闭后仅影响 `POST /auth/register`。
-- 游戏数据缓存位于 R2 `users/{userId}/gamedata/`，按用户隔离，TTL 5 分钟，仅在用户本人请求时读取。
+- 游戏数据在浏览器端直连森空岛拉取并缓存 5 分钟；Worker 不保存游戏数据缓存，仅在 `/game-data/*` 接口中下发会话凭据、刷新凭据，并按角色回写由浏览器解析出的头像 URL。
+- Worker 不缓存任何图片：头像与游戏立绘均由浏览器直接向源站请求（`referrerPolicy="no-referrer"`），服务端只保存头像 URL 字符串。
 - 删除账号（用户自助或管理员）都会清理 R2 前缀与全部关联 D1 记录。
+- 用户头像：`PUT /me/avatar` 仅接受 JPEG/PNG/WebP 且 ≤ 1 MB，服务端启用 Turnstile 时强制校验（`action=avatar`）；`GET /users/{userId}/avatar` 为公开只读，URL 不可枚举之外不暴露其他信息。
+- 抽卡记录：`PUT /gacha/roles/{roleKey}` 请求体上限 8 MB、记录各 ≤ 50,000 条；`/gacha/roles/{roleKey}/relay/*` 仅转发白名单端点与参数，且仅把 u8token 经 `X-Gacha-Token` 传给上游，Worker 不持久化任何上游响应。

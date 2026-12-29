@@ -10,14 +10,12 @@ import {
   Select,
   SelectItem,
   Switch,
-  Tab,
   Table,
   TableBody,
   TableCell,
   TableColumn,
   TableHeader,
   TableRow,
-  Tabs,
   Textarea,
   Tooltip,
 } from "@heroui/react";
@@ -38,8 +36,7 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Navigate } from "react-router-dom";
+import { useCallback, useEffect, useState } from "react";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
 import { ConfirmDialog } from "../components/ConfirmDialog";
@@ -1556,58 +1553,41 @@ function AuditTab({ refreshToken }: { refreshToken: number }) {
 /* 管理后台页面                                                        */
 /* ------------------------------------------------------------------ */
 
-type AdminTab = "overview" | "users" | "roles" | "runs" | "audit";
 
-export function AdminPage() {
-  const { user } = useAuth();
-  const [tab, setTab] = useState<AdminTab>("overview");
+function useAdminRefresh() {
   const [refreshToken, setRefreshToken] = useState(0);
-  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
-  const scrollRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(() => new Date());
+  const refresh = useCallback(() => {
+    setRefreshToken((value) => value + 1);
     setUpdatedAt(new Date());
-  }, [refreshToken]);
+  }, []);
+  return { refreshToken, updatedAt, refresh };
+}
 
-  if (!user?.isAdmin) {
-    return <Navigate to="/" replace />;
-  }
+function RefreshAction({ onRefresh }: { onRefresh: () => void }) {
+  return (
+    <Button
+      size="sm"
+      variant="bordered"
+      className="border-default-200/80 bg-default-500/[0.04] font-medium"
+      startContent={<RefreshCw size={14} />}
+      onPress={onRefresh}
+    >
+      刷新
+    </Button>
+  );
+}
 
-  const tabContent = useMemo(() => {
-    switch (tab) {
-      case "overview":
-        return <OverviewTab refreshToken={refreshToken} />;
-      case "users":
-        return <UsersTab refreshToken={refreshToken} />;
-      case "roles":
-        return <RolesTab refreshToken={refreshToken} />;
-      case "runs":
-        return <RunsTab refreshToken={refreshToken} />;
-      case "audit":
-        return <AuditTab refreshToken={refreshToken} />;
-      default:
-        return null;
-    }
-  }, [tab, refreshToken]);
-
+/** 管理后台 · 总览（独立页面，位于 `/admin`）。 */
+export function AdminOverviewPage() {
+  const { refreshToken, updatedAt, refresh } = useAdminRefresh();
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Admin"
-        title="管理后台"
+        title="管理总览"
         description="监管全部用户数据、封禁或删除账号，并控制新账号注册开关"
         updatedAt={updatedAt}
-        actions={
-          <Button
-            size="sm"
-            variant="bordered"
-            className="border-default-200/80 bg-default-500/[0.04] font-medium"
-            startContent={<RefreshCw size={14} />}
-            onPress={() => setRefreshToken((v) => v + 1)}
-          >
-            刷新
-          </Button>
-        }
+        actions={<RefreshAction onRefresh={refresh} />}
       />
 
       <div className="flex items-start gap-3 rounded-2xl border border-indigo-500/20 bg-indigo-500/[0.06] p-4">
@@ -1619,68 +1599,71 @@ export function AdminPage() {
         </div>
       </div>
 
-      <section className="glass-card rounded-2xl border p-2">
-        <Tabs
-          aria-label="管理后台导航"
-          variant="solid"
-          color="primary"
-          selectedKey={tab}
-          onSelectionChange={(key) => {
-            setTab(key as AdminTab);
-            scrollRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}
-          classNames={{
-            base: "w-full",
-            tabList: "w-full gap-1 rounded-xl bg-transparent p-1",
-            tab: "h-9 px-3 text-xs font-medium sm:px-4 sm:text-sm",
-            cursor: "rounded-lg",
-            panel: "hidden",
-          }}
-        >
-          <Tab
-            key="overview"
-            title={
-              <span className="flex items-center gap-1.5">
-                <Activity size={14} /> 总览
-              </span>
-            }
-          />
-          <Tab
-            key="users"
-            title={
-              <span className="flex items-center gap-1.5">
-                <UsersRound size={14} /> 用户管理
-              </span>
-            }
-          />
-          <Tab
-            key="roles"
-            title={
-              <span className="flex items-center gap-1.5">
-                <Database size={14} /> 角色监管
-              </span>
-            }
-          />
-          <Tab
-            key="runs"
-            title={
-              <span className="flex items-center gap-1.5">
-                <History size={14} /> 签到记录
-              </span>
-            }
-          />
-          <Tab
-            key="audit"
-            title={
-              <span className="flex items-center gap-1.5">
-                <ShieldCheck size={14} /> 审计日志
-              </span>
-            }
-          />
-        </Tabs>
-      </section>
+      <OverviewTab refreshToken={refreshToken} />
+    </div>
+  );
+}
 
-      <div ref={scrollRef}>{tabContent}</div>
+/** 管理后台 · 用户管理（`/admin/users`）。 */
+export function AdminUsersPage() {
+  const { refreshToken, updatedAt, refresh } = useAdminRefresh();
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="用户管理"
+        description="搜索与查看全部注册用户，执行封禁、解封或删除账号"
+        updatedAt={updatedAt}
+        actions={<RefreshAction onRefresh={refresh} />}
+      />
+      <UsersTab refreshToken={refreshToken} />
+    </div>
+  );
+}
+
+/** 管理后台 · 角色监管（`/admin/roles`）。 */
+export function AdminRolesPage() {
+  const { refreshToken, updatedAt, refresh } = useAdminRefresh();
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="角色监管"
+        description="跨用户查看角色绑定、云端签到开关与最近一次签到结果"
+        updatedAt={updatedAt}
+        actions={<RefreshAction onRefresh={refresh} />}
+      />
+      <RolesTab refreshToken={refreshToken} />
+    </div>
+  );
+}
+
+/** 管理后台 · 签到记录（`/admin/runs`）。 */
+export function AdminRunsPage() {
+  const { refreshToken, updatedAt, refresh } = useAdminRefresh();
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="签到记录"
+        description="查看全站定时签到任务与逐角色执行明细"
+        updatedAt={updatedAt}
+        actions={<RefreshAction onRefresh={refresh} />}
+      />
+      <RunsTab refreshToken={refreshToken} />
+    </div>
+  );
+}
+
+/** 管理后台 · 审计日志（`/admin/audit`）。 */
+export function AdminAuditPage() {
+  const { refreshToken, updatedAt, refresh } = useAdminRefresh();
+  return (
+    <div className="space-y-5">
+      <PageHeader
+        title="审计日志"
+        description="查询管理员登录、配置变更与封禁/删除等操作留痕"
+        updatedAt={updatedAt}
+        actions={<RefreshAction onRefresh={refresh} />}
+      />
+      <AuditTab refreshToken={refreshToken} />
     </div>
   );
 }

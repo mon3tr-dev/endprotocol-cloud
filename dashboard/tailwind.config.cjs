@@ -27,6 +27,11 @@ module.exports = {
       boxShadow: {
         glass: "0 18px 50px -24px rgba(8, 10, 24, 0.45)",
       },
+      colors: {
+        muted: "var(--muted)",
+        separator: "var(--separator)",
+        border: "var(--border)",
+      },
     },
   },
   plugins: [
@@ -38,9 +43,12 @@ module.exports = {
       themes: {
         light: {
           colors: {
-            background: "#f5f6fb",
-            foreground: "#14162a",
-            focus: "#4f46e5",
+            background: "#fafafa",
+            foreground: "#171717",
+            focus: "#6366f1",
+            content1: "#ffffff",
+            content2: "#f4f5f7",
+            content3: "#e9eaee",
             primary: {
               50: "#eef2ff",
               100: "#e0e7ff",
@@ -52,32 +60,32 @@ module.exports = {
               700: "#4338ca",
               800: "#3730a3",
               900: "#312e81",
-              DEFAULT: "#4f46e5",
+              DEFAULT: "#6366f1",
               foreground: "#ffffff",
             },
             success: {
-              DEFAULT: "#0d9488",
-              foreground: "#ffffff",
+              DEFAULT: "#22c55e",
+              foreground: "#052e16",
             },
             warning: {
-              DEFAULT: "#d97706",
-              foreground: "#ffffff",
+              DEFAULT: "#f59e0b",
+              foreground: "#451a03",
             },
             danger: {
-              DEFAULT: "#e11d48",
+              DEFAULT: "#ef4444",
               foreground: "#ffffff",
             },
           },
         },
         dark: {
           colors: {
-            background: "#0a0c14",
-            foreground: "#eef0f8",
+            background: "#0b0b0d",
+            foreground: "#f8fafc",
             focus: "#818cf8",
-            content1: "#12151f",
-            content2: "#181c2a",
-            content3: "#202537",
-            content4: "#2a3046",
+            content1: "#1c1c21",
+            content2: "#24242a",
+            content3: "#2f2f37",
+            content4: "#3a3a44",
             primary: {
               50: "#1e1b4b",
               100: "#312e81",
@@ -93,8 +101,8 @@ module.exports = {
               foreground: "#0b0d1a",
             },
             success: {
-              DEFAULT: "#2dd4bf",
-              foreground: "#042f2e",
+              DEFAULT: "#4ade80",
+              foreground: "#052e16",
             },
             warning: {
               DEFAULT: "#fbbf24",

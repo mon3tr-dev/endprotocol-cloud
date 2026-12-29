@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { useMemo, useState } from "react";
-import { SectionCard } from "../ui";
+import { SectionCard, SmartImage } from "../ui";
 import type {
   EndfieldChar,
   EndfieldDetail,
@@ -104,7 +104,7 @@ function CharCard({ char, onOpen }: { char: EndfieldChar; onOpen: () => void }) 
           <UsersRound size={30} />
         </div>
         {image ? (
-          <img
+          <SmartImage
             src={image}
             alt={data?.name ?? "干员"}
             loading="lazy"
@@ -159,7 +159,7 @@ function EquipSlot({ label, equip }: { label: string; equip?: EndfieldEquip }) {
   return (
     <div className="flex items-center gap-2.5 rounded-xl bg-default-500/[0.05] px-2.5 py-2">
       {data.iconUrl ? (
-        <img
+        <SmartImage
           src={data.iconUrl}
           alt={data.name ?? label}
           onError={hideBrokenImage}
@@ -218,7 +218,7 @@ function CharDetailModal({
             <>
               <ModalHeader className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
-                  <img
+                  <SmartImage
                     src={data.avatarRtUrl || data.avatarSqUrl || data.illustrationUrl || ""}
                     alt={data.name ?? ""}
                     onError={hideBrokenImage}
@@ -274,7 +274,7 @@ function CharDetailModal({
                   <div className="space-y-3">
                     <div className="overflow-hidden rounded-2xl border hairline bg-default-500/[0.05]">
                       {data.illustrationUrl || data.avatarRtUrl ? (
-                        <img
+                        <SmartImage
                           src={data.illustrationUrl || data.avatarRtUrl}
                           alt={data.name ?? ""}
                           onError={hideBrokenImage}
@@ -336,7 +336,7 @@ function CharDetailModal({
                             <div key={skill.id ?? skill.name} className="rounded-2xl bg-default-500/[0.05] p-3">
                               <div className="flex items-center gap-2.5">
                                 {skill.iconUrl ? (
-                                  <img
+                                  <SmartImage
                                     src={skill.iconUrl}
                                     alt={skill.name ?? ""}
                                     onError={hideBrokenImage}
@@ -386,7 +386,7 @@ function CharDetailModal({
                           <div key={talent.id ?? talent.name} className="rounded-2xl bg-default-500/[0.05] p-3">
                             <div className="flex items-center gap-2.5">
                               {talent.iconUrl ? (
-                                <img
+                                <SmartImage
                                   src={talent.iconUrl}
                                   alt={talent.name ?? ""}
                                   onError={hideBrokenImage}
@@ -414,7 +414,7 @@ function CharDetailModal({
                         <div className="rounded-2xl bg-default-500/[0.05] p-3">
                           <div className="flex items-center gap-2.5">
                             {char.weapon?.weaponData?.iconUrl ? (
-                              <img
+                              <SmartImage
                                 src={char.weapon.weaponData.iconUrl}
                                 alt={char.weapon.weaponData.name ?? ""}
                                 onError={hideBrokenImage}
@@ -518,7 +518,7 @@ function RoomCard({ room, index }: { room: EndfieldRoom; index: number }) {
           return (
             <div key={`${char.charId ?? "c"}-${charIndex}`} className="flex items-center gap-2.5">
               {char.avatarUrl ? (
-                <img
+                <SmartImage
                   src={char.avatarUrl}
                   alt={char.charId ?? ""}
                   onError={hideBrokenImage}
@@ -604,7 +604,7 @@ function DomainCard({ domain }: { domain: EndfieldDomain }) {
                   </div>
                 </div>
                 {settlement.officerCharAvatar ? (
-                  <img
+                  <SmartImage
                     src={settlement.officerCharAvatar}
                     alt="驻守干员"
                     onError={hideBrokenImage}
@@ -660,7 +660,7 @@ function MedalGrid({ medals }: { medals: EndfieldMedal[] }) {
             className="flex items-center gap-2.5 rounded-xl bg-default-500/[0.05] p-2.5"
           >
             {medal.achievementData?.initIcon ? (
-              <img
+              <SmartImage
                 src={medal.achievementData.initIcon}
                 alt={medal.achievementData.name ?? ""}
                 onError={hideBrokenImage}
@@ -693,7 +693,18 @@ function MedalGrid({ medals }: { medals: EndfieldMedal[] }) {
   );
 }
 
-export function EndfieldView({ detail, nowMs }: { detail: EndfieldDetail; nowMs: number }) {
+export type EndfieldSection = "all" | "overview" | "characters" | "spaceship" | "domain" | "medals";
+
+export function EndfieldView({
+  detail,
+  nowMs,
+  section = "all",
+}: {
+  detail: EndfieldDetail;
+  nowMs: number;
+  section?: EndfieldSection;
+}) {
+  const show = (key: EndfieldSection) => section === "all" || section === key;
   const base = detail.base;
   const chars = useMemo(() => detail.chars ?? [], [detail.chars]);
   const [search, setSearch] = useState("");
@@ -781,12 +792,13 @@ export function EndfieldView({ detail, nowMs }: { detail: EndfieldDetail; nowMs:
   return (
     <div className="space-y-4">
       {/* 玩家信息 */}
+      {show("overview") ? (
       <section className="glass-card relative overflow-hidden rounded-2xl border p-5">
         <div className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-primary/15 blur-3xl" />
         <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 items-start gap-4">
             {base?.avatarUrl ? (
-              <img
+              <SmartImage
                 src={base.avatarUrl}
                 alt={base.name ?? "管理员"}
                 onError={hideBrokenImage}
@@ -897,8 +909,10 @@ export function EndfieldView({ detail, nowMs }: { detail: EndfieldDetail; nowMs:
           <span>数据保存 {formatUnixSeconds(base?.saveTime)}</span>
         </div>
       </section>
+      ) : null}
 
       {/* 干员 */}
+      {show("characters") ? (
       <SectionCard
         title="干员"
         subtitle={`共 ${chars.length} 名干员，点击卡片查看技能、天赋与装备`}
@@ -996,8 +1010,10 @@ export function EndfieldView({ detail, nowMs }: { detail: EndfieldDetail; nowMs:
           </div>
         )}
       </SectionCard>
+      ) : null}
 
       {/* 帝江号 */}
+      {show("spaceship") ? (
       <SectionCard
         title="帝江号"
         subtitle="舱室等级与派驻干员的心情、信赖状态"
@@ -1020,8 +1036,10 @@ export function EndfieldView({ detail, nowMs }: { detail: EndfieldDetail; nowMs:
           </div>
         )}
       </SectionCard>
+      ) : null}
 
       {/* 地区建设 */}
+      {show("domain") ? (
       <SectionCard
         title="地区建设"
         subtitle="据点等级、调度券库存与驻守干员"
@@ -1039,8 +1057,10 @@ export function EndfieldView({ detail, nowMs }: { detail: EndfieldDetail; nowMs:
           </div>
         )}
       </SectionCard>
+      ) : null}
 
       {/* 奖章 */}
+      {show("medals") ? (
       <SectionCard
         title="成就奖章"
         subtitle={`已获得 ${medals.length} 枚奖章`}
@@ -1054,8 +1074,11 @@ export function EndfieldView({ detail, nowMs }: { detail: EndfieldDetail; nowMs:
           <MedalGrid medals={medals} />
         )}
       </SectionCard>
+      ) : null}
 
-      <CharDetailModal char={selectedChar} onClose={() => setSelectedChar(null)} />
+      {show("characters") ? (
+        <CharDetailModal char={selectedChar} onClose={() => setSelectedChar(null)} />
+      ) : null}
     </div>
   );
 }

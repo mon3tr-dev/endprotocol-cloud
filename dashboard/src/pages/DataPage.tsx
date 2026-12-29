@@ -25,6 +25,7 @@ import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import {
+  AccountAvatar,
   EmptyState,
   ErrorState,
   GameBadge,
@@ -71,9 +72,11 @@ function AccountRow({ account, onOpen }: { account: DataAccountSummary; onOpen: 
     <article className="glass-soft rounded-2xl p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-3">
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-indigo-500 text-sm font-semibold text-white shadow-sm">
-            {(account.nickname || account.userId || "A").slice(0, 1).toUpperCase()}
-          </span>
+          <AccountAvatar
+            name={account.nickname || account.userId || "A"}
+            src={account.avatar}
+            size="lg"
+          />
           <div className="min-w-0">
             <div className="truncate text-sm font-semibold text-foreground">
               {account.nickname || "未命名账号"}
@@ -202,9 +205,8 @@ export function DataPage() {
   return (
     <div className="space-y-5">
       <PageHeader
-        eyebrow="Cloud Data"
-        title="云端数据"
-        description="查看托管状态与账号摘要，或撤回同意并删除云端数据"
+        title="服务状态"
+        description="查看云端托管状态、账号摘要与服务信息，或撤回同意并删除云端数据"
         updatedAt={updatedAt}
         actions={
           <Button

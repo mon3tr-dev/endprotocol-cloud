@@ -10,7 +10,8 @@ import {
   XCircle,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import type { ImgHTMLAttributes, ReactNode } from "react";
+import { useEffect, useState } from "react";
 import { formatApiError } from "../api";
 import { gameLabels } from "../format";
 import type { CheckinStatus, Game, RunKind, RunStatus } from "../types";
@@ -30,14 +31,26 @@ export function BrandMark({ size = 40, className = "" }: { size?: number; classN
   );
 }
 
+/**
+ * 远端图片统一入口：图片一律由浏览器直连源站加载（交由客户端处理），
+ * 不经过 Worker 代理，也不在服务端缓存；`no-referrer` 避免把控制台地址透露给图源。
+ */
+export function SmartImage({
+  loading = "lazy",
+  decoding = "async",
+  referrerPolicy = "no-referrer",
+  ...rest
+}: ImgHTMLAttributes<HTMLImageElement>) {
+  return <img {...rest} loading={loading} decoding={decoding} referrerPolicy={referrerPolicy} />;
+}
+
 /* ------------------------------------------------------------------ */
-/* 页面标题                                                            */
+/* 页面标题（与本地客户端 PageHeader 保持一致）                         */
 /* ------------------------------------------------------------------ */
 
 export function PageHeader({
   title,
   description,
-  eyebrow,
   updatedAt,
   actions,
 }: {
@@ -48,23 +61,26 @@ export function PageHeader({
   actions?: ReactNode;
 }) {
   return (
-    <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <header className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center sm:gap-4">
       <div className="min-w-0">
-        {eyebrow ? (
-          <div className="mb-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-primary">
-            {eyebrow}
-          </div>
-        ) : null}
-        <h1 className="text-[1.7rem] font-semibold leading-tight tracking-tight text-foreground sm:text-[2rem]">
+        <h1 className="break-words text-xl font-bold tracking-tight text-foreground sm:text-2xl lg:text-3xl">
           {title}
         </h1>
-        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-default-500">
-          {description ? <span>{description}</span> : null}
-          {updatedAt !== undefined ? <LastUpdated at={updatedAt ?? null} /> : null}
-        </div>
+        {description ? (
+          <p className="mt-1 text-sm leading-relaxed text-foreground/70">{description}</p>
+        ) : null}
+        {updatedAt !== undefined ? (
+          <div className="mt-1.5">
+            <LastUpdated at={updatedAt ?? null} />
+          </div>
+        ) : null}
       </div>
-      {actions ? <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div> : null}
-    </div>
+      {actions ? (
+        <div className="flex max-w-full shrink-0 items-center gap-2 overflow-x-auto scroll-touch [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:overflow-visible">
+          {actions}
+        </div>
+      ) : null}
+    </header>
   );
 }
 
@@ -92,7 +108,6 @@ export function LastUpdated({ label = "最后更新", at }: { label?: string; at
 export function SectionCard({
   title,
   subtitle,
-  icon: Icon,
   action,
   children,
   className = "",
@@ -109,28 +124,39 @@ export function SectionCard({
   padded?: boolean;
 }) {
   return (
-    <section className={`glass-card rounded-2xl border ${className}`}>
+    <section
+      className={`glass-card overflow-hidden rounded-2xl border border-separator/90 transition-[box-shadow,transform] duration-200 lg:hover:scale-[1.01] lg:hover:shadow-md ${className}`}
+    >
       {title || action ? (
-        <header className="flex flex-wrap items-start justify-between gap-3 px-5 pb-3 pt-4 sm:px-6 sm:pt-5">
-          <div className="flex min-w-0 items-start gap-3">
-            {Icon ? (
-              <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
-                <Icon size={16} />
-              </span>
-            ) : null}
-            <div className="min-w-0">
-              <h2 className="text-[15px] font-semibold leading-6 tracking-tight text-foreground">
+        <header
+          className={`flex flex-col justify-between gap-3 sm:flex-row sm:items-center ${
+            padded ? "px-4 pb-2 pt-4 sm:px-6 sm:pb-2 sm:pt-6" : "px-0 pb-2 pt-0"
+          }`}
+        >
+          <div className="min-w-0">
+            {title ? (
+              <h2 className="break-words text-base font-semibold tracking-tight text-foreground sm:text-lg">
                 {title}
               </h2>
-              {subtitle ? (
-                <div className="mt-0.5 text-xs leading-5 text-default-500">{subtitle}</div>
-              ) : null}
-            </div>
+            ) : null}
+            {subtitle ? (
+              <p className="mt-0.5 text-sm leading-relaxed text-muted">{subtitle}</p>
+            ) : null}
           </div>
-          {action ? <div className="flex shrink-0 items-center gap-2">{action}</div> : null}
+          {action ? (
+            <div className="flex max-w-full shrink-0 items-center gap-2 overflow-x-auto scroll-touch [scrollbar-width:none] [&::-webkit-scrollbar]:hidden sm:overflow-visible">
+              {action}
+            </div>
+          ) : null}
         </header>
       ) : null}
-      <div className={`${padded ? "px-5 pb-5 sm:px-6 sm:pb-6" : ""} ${bodyClassName}`}>{children}</div>
+      <div
+        className={`${padded ? "p-4 sm:p-6" : ""} ${
+          title && padded ? "sm:pt-2 pt-2" : ""
+        } ${bodyClassName}`}
+      >
+        {children}
+      </div>
     </section>
   );
 }
@@ -347,22 +373,82 @@ export function RoleAvatar({
   name,
   game,
   size = "md",
+  src,
 }: {
   name: string;
   game: Game;
   size?: "sm" | "md" | "lg";
+  src?: string | null;
 }) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+
   const initial = (name || "?").trim().slice(0, 1).toUpperCase();
   const dimension = size === "lg" ? "h-12 w-12 text-base" : size === "sm" ? "h-8 w-8 text-xs" : "h-10 w-10 text-sm";
   const palette =
     game === "endfield"
       ? "from-indigo-500/85 to-violet-500/85"
       : "from-sky-500/85 to-cyan-500/85";
+  const showImage = Boolean(src) && !failed;
   return (
     <span
-      className={`flex ${dimension} shrink-0 items-center justify-center rounded-xl bg-gradient-to-br ${palette} font-semibold text-white shadow-sm`}
+      className={`flex ${dimension} shrink-0 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br ${palette} font-semibold text-white shadow-sm`}
     >
-      {initial}
+      {showImage ? (
+        <img
+          src={src ?? undefined}
+          alt={name}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        initial
+      )}
+    </span>
+  );
+}
+
+/** 账号头像（森空岛个人头像），无图/加载失败时回退为昵称首字母。 */
+export function AccountAvatar({
+  name,
+  src,
+  size = "md",
+}: {
+  name: string;
+  src?: string | null;
+  size?: "md" | "lg" | "xl";
+}) {
+  const [failed, setFailed] = useState(false);
+  useEffect(() => setFailed(false), [src]);
+
+  const dimension =
+    size === "xl"
+      ? "h-14 w-14 text-lg rounded-2xl"
+      : size === "lg"
+        ? "h-11 w-11 text-sm rounded-2xl"
+        : "h-9 w-9 text-xs rounded-xl";
+  const initial = (name || "A").trim().slice(0, 1).toUpperCase();
+  const showImage = Boolean(src) && !failed;
+  return (
+    <span
+      className={`flex ${dimension} shrink-0 items-center justify-center overflow-hidden bg-gradient-to-br from-rose-500 to-indigo-500 font-semibold text-white shadow-sm`}
+    >
+      {showImage ? (
+        <img
+          src={src ?? undefined}
+          alt={name}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(true)}
+          className="h-full w-full object-cover"
+        />
+      ) : (
+        initial
+      )}
     </span>
   );
 }

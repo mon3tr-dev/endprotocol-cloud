@@ -10,11 +10,13 @@ info:
     - 时间：API 时间戳为 UTC ISO 8601；业务日期 `runDate` / `today.date` 为 UTC+8 `YYYY-MM-DD`。
     - 错误格式统一为 `{ "error", "code", "details?" }`。
     - 人机验证：启用 Turnstile 时，`POST /auth/register` 与 `POST /auth/login` 必须携带 `turnstileToken`（action 分别为 `register` / `login`，单次有效约 300 秒）。
-    - 仅客户端上传与同步：`PUT /data` 与 `GET /data/profile` 必须携带请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 不提供上传入口或明文凭据。
+    - 仅客户端上传与同步：`PUT /data` 与 `GET /data/profile` 必须携带请求头 `X-EndProtocol-Client: endprotocol`，网页 Dashboard 不提供上传入口。
     - 403 用于人机验证失败（`TURNSTILE_FAILED`）、网页端违规上传（`CLIENT_UPLOAD_REQUIRED`）、非管理员访问 `/admin/*`（`FORBIDDEN`）、被封禁账号（`ACCOUNT_BANNED`）与关闭注册（`REGISTRATION_DISABLED`）；429 为预留限流响应，当前未启用。
     - 管理员接口：`/admin/*` 需要 `users.is_admin = 1`；可查看全站数据、封禁/解封/删除账号、开关新账号注册、查看审计日志。
-    - 游戏数据：`/game-data/roles` 与 `/game-data/{roleKey}` 使用云端凭据代理拉取森空岛数据并在 R2 缓存 5 分钟（`?refresh=1` 强刷）。
+    - 游戏数据：游戏数据、账号头像与设备指纹 dId 全部由浏览器直连上游拉取（本地 5 分钟缓存）；Worker 在面板链路上不请求任何外部数据，只通过 `/game-data/{roleKey}/session` 只读下发 cred/token、通过 `/game-data/{roleKey}/refresh-credential` 用 hytoken 做纯 OAuth 换票签发凭据，不代理上游数据请求、不写入 R2 游戏数据缓存。账号头像（森空岛个人头像）与角色专属头像（终末地游戏内头像 / 明日方舟助理头像）分开保存：前者写入 profile.json，后者按 roleKey 写入 role_index.avatar；账号头像绝不作为角色头像兜底，角色列表头像缺失时由浏览器直连游戏数据逐个解析并回写，互不覆盖。`hytoken` 永不返回给浏览器。
+    - 抽卡记录：每个角色一份数据集存于 R2 `users/{userId}/gacha/{roleKey}.json`，D1 `gacha_index` 只存版本与统计；`PUT /gacha/roles/{roleKey}` 默认按 `seqId` 追加合并并检测冲突（同 `seqId` 内容不同），`replaceExisting` 可整体覆盖；`POST /gacha/roles/{roleKey}/token` 只签发 u8token，`GET /gacha/roles/{roleKey}/relay/{endpoint}` 仅按白名单同源转发上游抽卡端点（不缓存、不落盘），由浏览器逐页拉取并归一化后回写。
     - 默认托管实例为 `https://cloud.msk-network.cn`；项目支持自托管，可在 EndProtocol 客户端配置任意兼容服务地址。
+    - 用户头像：`PUT /api/v1/me/avatar`（multipart，Turnstile action=avatar，≤ 1 MB，JPEG/PNG/WebP）写入 R2 `users/{userId}/avatar`，`DELETE /api/v1/me/avatar` 移除，`GET /api/v1/users/{userId}/avatar` 公开只读；`PublicUser.avatarUrl` 带版本参数。
 servers:
   - url: https://cloud.msk-network.cn/api/v1
     description: Hosted production (self-hostable; replace with your own domain)
@@ -38,7 +40,9 @@ tags:
   - name: Check-ins
     description: 定时签到任务与结果（手动签到已禁用）
   - name: Game Data
-    description: 角色游戏数据（终末地 card/detail、明日方舟 player/info）与 R2 缓存
+    description: 游戏数据会话凭据与浏览器直连辅助（角色列表、凭据签发、头像回写）
+  - name: Gacha
+    description: 角色抽卡记录的云端存储、追加合并与冲突检测，浏览器端同步辅助
   - name: Admin
     description: 管理员后台：总览、注册开关、用户管理、全站监管与审计日志
 
@@ -279,6 +283,95 @@ paths:
           $ref: "#/components/responses/TooManyRequests"
         "500":
           $ref: "#/components/responses/InternalServerError"
+
+  /me/avatar:
+    put:
+      tags: [Account]
+      operationId: uploadMyAvatar
+      summary: 上传当前用户的自定义头像（Turnstile 校验）
+      description: |
+        `multipart/form-data` 上传，字段 `file`（JPEG/PNG/WebP，≤ 1 MB）与 `turnstileToken`（启用 Turnstile 时必填，action 为 `avatar`）。
+        服务端校验文件头与 Turnstile 后写入 R2 `users/{userId}/avatar`，更新 `users.avatar_updated_at`，返回用户信息（含新的 `avatarUrl`）。
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: 头像图片文件（JPEG / PNG / WebP，最大 1 MB）
+                turnstileToken:
+                  type: string
+                  description: Turnstile token（服务端启用 Turnstile 时必填）
+      responses:
+        "200":
+          description: 上传成功，返回更新后的用户信息
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+        "503":
+          description: Turnstile 校验服务不可用（TURNSTILE_UNAVAILABLE）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [Account]
+      operationId: deleteMyAvatar
+      summary: 移除当前用户的自定义头像
+      responses:
+        "200":
+          description: 已移除，返回更新后的用户信息（avatarUrl 为 null）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /users/{userId}/avatar:
+    get:
+      tags: [Account]
+      operationId: getUserAvatar
+      summary: 读取用户自定义头像（公开）
+      description: 返回头像图片二进制；URL 带 `?v=` 版本参数，可长期缓存。
+      parameters:
+        - $ref: "#/components/parameters/UserId"
+      responses:
+        "200":
+          description: 头像图片字节
+          content:
+            image/jpeg:
+              schema:
+                type: string
+                format: binary
+            image/png:
+              schema:
+                type: string
+                format: binary
+            image/webp:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/NotFound"
 
   /me/password:
     post:
@@ -720,14 +813,16 @@ paths:
         "500":
           $ref: "#/components/responses/InternalServerError"
 
-  /game-data/{roleKey}:
+  /game-data/{roleKey}/session:
     get:
       tags: [Game Data]
-      operationId: getGameDataDetail
-      summary: 拉取单个角色的游戏数据
+      operationId: getGameDataSession
+      summary: 获取浏览器直连森空岛所需的角色凭据
       description: |
-        优先读取 R2 中 5 分钟内的缓存；未命中或 `refresh=1` 时，获取一次 dId 并代理调用森空岛
-        终末地 card/detail 或明日方舟 player/info，成功后写回缓存。凭据刷新会自动写回 profile.json。
+        只读返回角色参数与账号 `cred`/签名 `token`，由浏览器直接调用森空岛终末地 card/detail
+        或明日方舟 player/info；本接口不发起任何上游请求，也不返回 `hytoken`。缺少 `cred` 或
+        `token` 但存在 `hytoken` 时返回空字符串，由浏览器调用 `/refresh-credential` 换取；
+        设备指纹 `dId` 由浏览器自行向数美申请并缓存。
       parameters:
         - name: roleKey
           in: path
@@ -736,20 +831,13 @@ paths:
           schema:
             type: string
           example: endfield:1001
-        - name: refresh
-          in: query
-          required: false
-          description: 传 1 跳过缓存强制刷新
-          schema:
-            type: string
-            enum: ["1"]
       responses:
         "200":
-          description: 游戏数据
+          description: 浏览器端会话凭据
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/GameDataResponse"
+                $ref: "#/components/schemas/GameDataSessionResponse"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -759,11 +847,356 @@ paths:
         "409":
           description: 缺少云端数据或凭据（DATA_NOT_UPLOADED / CREDENTIAL_MISSING）
           $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /game-data/{roleKey}/refresh-credential:
+    post:
+      tags: [Game Data]
+      operationId: refreshGameDataCredential
+      summary: 用 hytoken 刷新账号凭据
+      description: |
+        浏览器直连森空岛收到 401 / `code=10000` 请求异常 / `code=10002` 用户未登录，或 session
+        返回空凭据时调用：服务端用 R2 中的 `hytoken` 走 OAuth grant 与 generate_cred_by_code
+        换取新的 `cred`/`token`，写回 profile.json 并返回给浏览器重试。仅做凭据签发，不访问任何
+        游戏数据接口。
+      parameters:
+        - name: roleKey
+          in: path
+          required: true
+          description: 角色键（game:roleId）
+          schema:
+            type: string
+          example: endfield:1001
+      responses:
+        "200":
+          description: 刷新后的账号凭据
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GameDataCredentialRefreshResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 缺少云端数据、凭据或 hytoken（DATA_NOT_UPLOADED / CREDENTIAL_MISSING）
+          $ref: "#/components/responses/Conflict"
         "502":
-          description: 上游请求失败或返回空数据（GAME_DATA_UPSTREAM_ERROR）
+          description: 凭证刷新失败（CREDENTIAL_REFRESH_FAILED）
           $ref: "#/components/responses/BadGateway"
         "500":
           $ref: "#/components/responses/InternalServerError"
+
+  /game-data/accounts/{accountUserId}/avatar:
+    put:
+      tags: [Game Data]
+      operationId: updateAccountAvatar
+      summary: 回写账号头像 URL
+      description: 浏览器端通过森空岛 `/web/v1/user` 解析出账号头像（`data.user.avatar`）后回写，仅更新 profile.json 的 `accounts[].avatar`（仅用于账号级展示，不作为角色头像兜底），不写入 `role_index.avatar`。
+      parameters:
+        - name: accountUserId
+          in: path
+          required: true
+          description: 账号 userId
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [avatar]
+              properties:
+                avatar:
+                  type: string
+                  format: uri
+                  maxLength: 1024
+                  description: http(s) 头像链接
+      responses:
+        "200":
+          description: 已保存的头像
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [accountUserId, avatar]
+                properties:
+                  accountUserId:
+                    type: string
+                  avatar:
+                    type: string
+                    format: uri
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: 账号不存在（ACCOUNT_NOT_FOUND）
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: 云端数据尚未上传（DATA_NOT_UPLOADED）
+          $ref: "#/components/responses/Conflict"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /game-data/roles/{roleKey}/avatar:
+    put:
+      tags: [Game Data]
+      operationId: updateRoleAvatar
+      summary: 回写单个角色的游戏内头像 URL
+      description: 浏览器端从该角色的游戏数据中解析出角色专属头像（终末地 `detail.base.avatarUrl`、明日方舟 `status.avatar.url`）后回写，仅更新 role_index 中该 role_key 的一行，不影响同账号其它角色，也不修改 profile.json。
+      parameters:
+        - name: roleKey
+          in: path
+          required: true
+          description: 角色标识（`game:roleId`，需 URL 编码）
+          schema:
+            type: string
+            example: "endfield:1001"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [avatar]
+              properties:
+                avatar:
+                  type: string
+                  format: uri
+                  maxLength: 1024
+                  description: http(s) 头像链接
+      responses:
+        "200":
+          description: 已保存的角色头像
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [roleKey, avatar]
+                properties:
+                  roleKey:
+                    type: string
+                  avatar:
+                    type: string
+                    format: uri
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: 角色不存在（ROLE_NOT_FOUND）
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /gacha:
+    get:
+      tags: [Gacha]
+      operationId: getGachaList
+      summary: 当前用户全部角色的抽卡记录摘要
+      responses:
+        "200":
+          description: 角色抽卡摘要列表
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/GachaSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /gacha/roles/{roleKey}:
+    get:
+      tags: [Gacha]
+      operationId: getGachaRole
+      summary: 读取某角色的云端抽卡数据集
+      parameters:
+        - $ref: "#/components/parameters/GachaRoleKey"
+      responses:
+        "200":
+          description: 角色信息、摘要与完整数据集（无数据时 dataset 为 null）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, summary, dataset]
+                properties:
+                  role:
+                    $ref: "#/components/schemas/RoleView"
+                  summary:
+                    $ref: "#/components/schemas/GachaSummary"
+                  dataset:
+                    allOf:
+                      - $ref: "#/components/schemas/GachaDataset"
+                    nullable: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+    put:
+      tags: [Gacha]
+      operationId: putGachaRole
+      summary: 上传抽卡记录（追加上传，可整体覆盖）
+      description: |
+        默认按 `seqId` 追加合并：新记录加入、相同记录不变、缺失字段补齐、同 `seqId` 字段分歧记为冲突并保留云端旧值；`conflictPolicy: "incoming"` 时采用传入值；`replaceExisting: true` 时整体覆盖云端记录与卡池。`merge.conflicts` 最多返回 50 条，`conflictCount` 为总数。
+      parameters:
+        - $ref: "#/components/parameters/GachaRoleKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GachaUploadPayload"
+      responses:
+        "200":
+          description: 合并结果与更新后的数据集
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, summary, dataset, merge]
+                properties:
+                  role:
+                    $ref: "#/components/schemas/RoleView"
+                  summary:
+                    $ref: "#/components/schemas/GachaSummary"
+                  dataset:
+                    $ref: "#/components/schemas/GachaDataset"
+                  merge:
+                    $ref: "#/components/schemas/GachaMergeResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /gacha/roles/{roleKey}/token:
+    post:
+      tags: [Gacha]
+      operationId: issueGachaToken
+      summary: 用 hytoken 签发 u8token（不读取游戏数据）
+      parameters:
+        - $ref: "#/components/parameters/GachaRoleKey"
+      responses:
+        "200":
+          description: 角色信息与 u8token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [role, token]
+                properties:
+                  role:
+                    $ref: "#/components/schemas/RoleView"
+                  token:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: 角色未开启抽卡授权（GACHA_NOT_AUTHORIZED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "502":
+          description: 令牌签发失败（GACHA_TOKEN_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "500":
+          $ref: "#/components/responses/InternalServerError"
+
+  /gacha/roles/{roleKey}/relay/{endpoint}:
+    get:
+      tags: [Gacha]
+      operationId: relayGachaEndpoint
+      summary: 同源转发抽卡上游端点（浏览器端同步辅助）
+      description: |
+        上游 webview 域名不返回跨域头，Worker 按白名单（endfield `meta`/`char`/`weapon`，arknights `cate`/`history`）与参数白名单透传请求，不缓存、不落盘，成功时原样返回上游解析后的 JSON。
+      parameters:
+        - $ref: "#/components/parameters/GachaRoleKey"
+        - name: endpoint
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [meta, char, weapon, cate, history]
+        - name: X-Gacha-Token
+          in: header
+          required: true
+          schema:
+            type: string
+          description: 由 `POST /gacha/roles/{roleKey}/token` 签发的 u8token
+        - name: pool_type
+          in: query
+          schema: { type: string }
+        - name: pool_id
+          in: query
+          schema: { type: string }
+        - name: seq_id
+          in: query
+          schema: { type: string }
+        - name: category
+          in: query
+          schema: { type: string }
+        - name: gachaTs
+          in: query
+          schema: { type: string }
+        - name: pos
+          in: query
+          schema: { type: string }
+      responses:
+        "200":
+          description: 上游解析后的 JSON（结构随 endpoint 变化）
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          description: 上游返回非 2xx 或业务失败（GACHA_UPSTREAM_FAILED）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "504":
+          description: 上游请求超时（GACHA_UPSTREAM_TIMEOUT）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
 
   /admin:
     get:
@@ -1174,6 +1607,14 @@ components:
       schema:
         type: string
       example: usr_13345cf2-8308-4e8e-b28c-4bb2d19b50c2
+    GachaRoleKey:
+      name: roleKey
+      in: path
+      required: true
+      description: 角色标识（`game:roleId`，需 URL 编码，如 `endfield%3A1001`）
+      schema:
+        type: string
+      example: "endfield:1001"
 
   responses:
     BadRequest:
@@ -1253,17 +1694,14 @@ components:
             error: Too many requests
             code: RATE_LIMITED
     BadGateway:
-      description: 森空岛上游调用失败或返回空数据（GAME_DATA_UPSTREAM_ERROR）
+      description: 上游服务异常或凭据刷新失败（CREDENTIAL_REFRESH_FAILED）
       content:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
           example:
-            error: "获取游戏数据失败: API error: code=10000, message=请求异常"
-            code: GAME_DATA_UPSTREAM_ERROR
-            details:
-              - field: kind
-                message: session_invalid
+            error: "凭证刷新失败: OAuth grant failed: token expired"
+            code: CREDENTIAL_REFRESH_FAILED
     InternalServerError:
       description: 服务端错误（INTERNAL_ERROR / DATA_CORRUPTED）
       content:
@@ -1344,6 +1782,7 @@ components:
         - banReason
         - createdAt
         - updatedAt
+        - avatarUrl
       properties:
         id:
           type: string
@@ -1419,6 +1858,11 @@ components:
           type: string
           format: date-time
           example: "2026-12-27T14:20:36.791Z"
+        avatarUrl:
+          type: string
+          nullable: true
+          description: 自定义头像 URL（相对路径，带版本参数；未上传时为 null）
+          example: /api/v1/users/usr_13345cf2-8308-4e8e-b28c-4bb2d19b50c2/avatar?v=1798454400000
 
     RegisterRequest:
       type: object
@@ -1668,6 +2112,10 @@ components:
         nickname:
           type: string
           example: 主账号
+        avatar:
+          type: string
+          nullable: true
+          description: 账号头像 URL（森空岛个人头像）
         roleCount:
           type: integer
           minimum: 0
@@ -1844,6 +2292,10 @@ components:
           type: boolean
           description: 是否参与云端定时签到；缺省时由 autoSignRoleIds 决定，再缺省为 true
           example: true
+        u8Authorized:
+          type: boolean
+          description: 客户端抽卡记录授权开关；显式 false 时 /gacha/roles/{roleKey}/token 返回 403 GACHA_NOT_AUTHORIZED，缺省按已授权兼容
+          example: true
 
     UploadedAccountPayload:
       type: object
@@ -1859,6 +2311,11 @@ components:
           type: string
           maxLength: 80
           example: 主账号
+        avatar:
+          type: string
+          maxLength: 1024
+          description: 账号头像 URL（仅接受 http/https 链接）
+          example: "https://bbs.hycdn.cn/image/avatar/example.png"
         cred:
           type: string
           maxLength: 8192
@@ -2258,6 +2715,10 @@ components:
         accountUserId:
           type: string
           example: local-account-id
+        avatar:
+          type: string
+          nullable: true
+          description: 角色专属游戏内头像 URL（可能为 null；由浏览器直连游戏数据解析后回写，不使用森空岛账号头像兜底）
         cloudSign:
           type: boolean
           example: true
@@ -2383,6 +2844,10 @@ components:
           nullable: true
         accountUserId:
           type: string
+        avatar:
+          type: string
+          nullable: true
+          description: 角色专属游戏内头像 URL（可能为 null；不回退森空岛账号头像，由浏览器直连游戏数据解析后回写）
         credentialStatus:
           type: string
           enum: [ready, refreshable, missing]
@@ -2404,33 +2869,41 @@ components:
             hasProfile:
               type: boolean
 
-    GameDataRoleInfo:
+    GameDataSessionResponse:
       type: object
-      required: [key, roleId, game, serverId, nickname, level, accountUserId]
-      properties:
-        key: { type: string }
-        roleId: { type: string }
-        game: { type: string, enum: [endfield, arknights] }
-        serverId: { type: string }
-        nickname: { type: string, nullable: true }
-        level: { type: integer, nullable: true }
-        accountUserId: { type: string }
-
-    GameDataResponse:
-      type: object
-      required: [role, fetchedAt, cached, data]
+      required: [role, account]
       properties:
         role:
-          $ref: "#/components/schemas/GameDataRoleInfo"
-        fetchedAt:
-          type: string
-          format: date-time
-        cached:
-          type: boolean
-          description: 是否来自 R2 5 分钟缓存
-        data:
           type: object
-          description: 终末地为 `{ detail: EndfieldDetail }`，明日方舟为 ArknightsPlayerInfo
+          required: [key, roleId, game, serverId, nickname, level, accountUserId, bindingUid]
+          properties:
+            key: { type: string }
+            roleId: { type: string }
+            game: { type: string, enum: [endfield, arknights] }
+            serverId: { type: string }
+            nickname: { type: string, nullable: true }
+            level: { type: integer, nullable: true }
+            accountUserId: { type: string }
+            bindingUid: { type: string, description: 明日方舟绑定 UID（终末地为空串） }
+        account:
+          type: object
+          required: [userId, cred, token]
+          properties:
+            userId: { type: string }
+            cred: { type: string, description: 森空岛 cred，仅返回给当前登录用户自己的浏览器 }
+            token: { type: string, description: 森空岛签名 token }
+
+    GameDataCredentialRefreshResponse:
+      type: object
+      required: [account]
+      properties:
+        account:
+          type: object
+          required: [userId, cred, token]
+          properties:
+            userId: { type: string }
+            cred: { type: string }
+            token: { type: string }
 
     AdminSettings:
       type: object
@@ -2536,3 +3009,230 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/RunItem"
+
+    GachaPoolInfo:
+      type: object
+      required: [poolName, poolType]
+      properties:
+        poolName:
+          type: string
+          maxLength: 256
+        poolType:
+          type: string
+          maxLength: 128
+
+    GachaRecord:
+      type: object
+      required: [kind, poolId, gachaTs, seqId]
+      properties:
+        kind:
+          type: string
+          example: draw
+        poolId:
+          type: string
+        poolName:
+          type: string
+        nameText:
+          type: string
+        gachaTs:
+          type: string
+          pattern: "^\\d{1,20}$"
+          example: "1798454400000"
+        seqId:
+          type: string
+          description: 全局唯一序号；明日方舟为 `{poolId}|{gachaTs}|{pos}`
+          example: "100"
+        rarity:
+          type: integer
+          minimum: 0
+          maximum: 10
+        charId:
+          type: string
+        charName:
+          type: string
+        weaponId:
+          type: string
+        weaponName:
+          type: string
+        weaponType:
+          type: string
+        isFree:
+          type: boolean
+        isNew:
+          type: boolean
+        pos:
+          type: integer
+          minimum: 0
+          maximum: 99
+          description: 明日方舟同一次十连内的序号（0..9）
+
+    GachaDataset:
+      type: object
+      required: [schemaVersion, roleKey, roleId, game, revision, updatedAt, updatedBy, lastSyncTime, pools, records, weaponPools, weaponRecords]
+      properties:
+        schemaVersion:
+          type: integer
+          enum: [1]
+        roleKey:
+          type: string
+        roleId:
+          type: string
+        game:
+          type: string
+          enum: [endfield, arknights]
+        revision:
+          type: integer
+        updatedAt:
+          type: string
+          format: date-time
+        updatedBy:
+          type: string
+          enum: [client, web]
+        lastSyncTime:
+          type: integer
+          nullable: true
+          description: 客户端最近一次向游戏拉取抽卡记录的时间（毫秒）
+        pools:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/GachaPoolInfo"
+        records:
+          type: array
+          items:
+            $ref: "#/components/schemas/GachaRecord"
+        weaponPools:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/GachaPoolInfo"
+        weaponRecords:
+          type: array
+          items:
+            $ref: "#/components/schemas/GachaRecord"
+
+    GachaSummary:
+      type: object
+      required: [roleKey, roleId, game, revision, recordCount, weaponRecordCount]
+      properties:
+        roleKey:
+          type: string
+        roleId:
+          type: string
+        game:
+          type: string
+          enum: [endfield, arknights]
+        nickname:
+          type: string
+          nullable: true
+        revision:
+          type: integer
+        recordCount:
+          type: integer
+        weaponRecordCount:
+          type: integer
+        lastSyncTime:
+          type: integer
+          nullable: true
+        updatedAt:
+          type: string
+          format: date-time
+          nullable: true
+        updatedBy:
+          type: string
+          nullable: true
+          enum: [client, web, null]
+
+    GachaUploadPayload:
+      type: object
+      properties:
+        source:
+          type: string
+          enum: [client, web]
+          description: 缺省由 `X-EndProtocol-Client: endprotocol` 头判定，否则为 web
+        lastSyncTime:
+          type: integer
+          minimum: 0
+          nullable: true
+        pools:
+          type: object
+          maxProperties: 500
+          additionalProperties:
+            $ref: "#/components/schemas/GachaPoolInfo"
+        records:
+          type: array
+          maxItems: 50000
+          items:
+            $ref: "#/components/schemas/GachaRecord"
+        weaponPools:
+          type: object
+          maxProperties: 500
+          additionalProperties:
+            $ref: "#/components/schemas/GachaPoolInfo"
+        weaponRecords:
+          type: array
+          maxItems: 50000
+          items:
+            $ref: "#/components/schemas/GachaRecord"
+        conflictPolicy:
+          type: string
+          enum: [existing, incoming]
+          default: existing
+        replaceExisting:
+          type: boolean
+          default: false
+
+    GachaMergeResult:
+      type: object
+      required: [addedRecords, addedWeaponRecords, updatedRecords, updatedWeaponRecords, unchangedRecords, unchangedWeaponRecords, retainedExistingRecords, retainedExistingWeaponRecords, removedExistingRecords, removedExistingWeaponRecords, conflictCount, conflicts, conflictsTruncated, replaced, changed]
+      properties:
+        addedRecords:
+          type: integer
+        addedWeaponRecords:
+          type: integer
+        updatedRecords:
+          type: integer
+        updatedWeaponRecords:
+          type: integer
+        unchangedRecords:
+          type: integer
+        unchangedWeaponRecords:
+          type: integer
+        retainedExistingRecords:
+          type: integer
+        retainedExistingWeaponRecords:
+          type: integer
+        removedExistingRecords:
+          type: integer
+        removedExistingWeaponRecords:
+          type: integer
+        conflictCount:
+          type: integer
+        conflicts:
+          type: array
+          maxItems: 50
+          items:
+            $ref: "#/components/schemas/GachaMergeConflict"
+        conflictsTruncated:
+          type: boolean
+        replaced:
+          type: boolean
+        changed:
+          type: boolean
+
+    GachaMergeConflict:
+      type: object
+      required: [kind, seqId, resolution]
+      properties:
+        kind:
+          type: string
+          enum: [char, weapon]
+        seqId:
+          type: string
+        resolution:
+          type: string
+          enum: [existing, incoming, merged]
+        fields:
+          type: array
+          items:
+            type: string
+        overwritten:
+          type: boolean

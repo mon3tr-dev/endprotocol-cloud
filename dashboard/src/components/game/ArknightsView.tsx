@@ -28,7 +28,7 @@ import {
   Zap,
 } from "lucide-react";
 import { useMemo, useState, type ReactNode } from "react";
-import { SectionCard } from "../ui";
+import { SectionCard, SmartImage } from "../ui";
 import type {
   ArknightsBuilding,
   ArknightsChar,
@@ -104,7 +104,7 @@ function CharAvatar({
     );
   }
   return (
-    <img
+    <SmartImage
       src={url}
       alt={charId ?? "干员"}
       loading="lazy"
@@ -758,13 +758,24 @@ function BuildingSection({
   );
 }
 
+export type ArknightsSection =
+  | "all"
+  | "overview"
+  | "building"
+  | "characters"
+  | "recruitment"
+  | "activities";
+
 export function ArknightsView({
   info,
   nowMs,
+  section = "all",
 }: {
   info: ArknightsPlayerInfo;
   nowMs: number;
+  section?: ArknightsSection;
 }) {
+  const show = (key: ArknightsSection) => section === "all" || section === key;
   const status = info.status;
   const charInfoMap = info.charInfoMap ?? {};
   const chars = useMemo(() => info.chars ?? [], [info.chars]);
@@ -845,12 +856,13 @@ export function ArknightsView({
   return (
     <div className="space-y-4">
       {/* 玩家信息 */}
+      {show("overview") ? (
       <section className="glass-card relative overflow-hidden rounded-2xl border p-5">
         <div className="pointer-events-none absolute -right-16 -top-20 h-52 w-52 rounded-full bg-sky-500/15 blur-3xl" />
         <div className="relative flex flex-col gap-5 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 items-start gap-4">
             {status?.avatar?.url ? (
-              <img
+              <SmartImage
                 src={status.avatar.url}
                 alt={status.name ?? "博士"}
                 className="h-16 w-16 shrink-0 rounded-2xl border border-white/20 object-cover shadow-md"
@@ -940,9 +952,12 @@ export function ArknightsView({
         </div>
       </section>
 
+      ) : null}
+
       {/* 日程与进度 */}
-      <SectionCard title="日程与进度" subtitle="日常周常、剿灭、保全派驻与公开招募" icon={CalendarCheck}>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {show("overview") ? (
+      <SectionCard title="日程与进度" subtitle="日常周常、剿灭与保全派驻进度" icon={CalendarCheck}>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           <div className="glass-soft rounded-2xl p-3.5">
             <div className="flex items-center justify-between gap-2 text-[11px] text-default-400">
               <span>日常任务</span>
@@ -1027,12 +1042,28 @@ export function ArknightsView({
             </div>
           </div>
 
-          <div className="glass-soft rounded-2xl p-3.5">
-            <div className="flex items-center justify-between gap-2 text-[11px] text-default-400">
-              <span>公开招募</span>
-              <span className="num font-semibold text-foreground">{recruit.length} 个栏位</span>
+        </div>
+      </SectionCard>
+      ) : null}
+
+      {/* 公开招募 */}
+      {show("recruitment") ? (
+        <SectionCard
+          title="公开招募"
+          subtitle="招募位状态与完成倒计时"
+          icon={BriefcaseBusiness}
+          action={
+            <span className="rounded-full bg-default-500/10 px-2.5 py-1 text-[11px] text-default-500">
+              {recruit.length} 个招募位
+            </span>
+          }
+        >
+          {recruit.length === 0 ? (
+            <div className="rounded-xl bg-default-500/[0.05] p-6 text-center text-xs text-default-500">
+              暂无公开招募数据
             </div>
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
+          ) : (
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
               {recruit.map((slot, index) => {
                 const remainMs = slot.finishTs ? slot.finishTs * 1000 - nowMs : 0;
                 const state = slot.state ?? 0;
@@ -1040,37 +1071,62 @@ export function ArknightsView({
                 return (
                   <div
                     key={index}
-                    className={`rounded-xl px-2 py-1.5 text-[10px] ${
+                    className={`rounded-2xl border p-4 ${
                       done
-                        ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
-                        : "bg-default-500/[0.06] text-default-500"
+                        ? "border-emerald-500/25 bg-emerald-500/[0.07]"
+                        : "border-transparent bg-default-500/[0.05]"
                     }`}
                   >
-                    <div className="font-semibold">
-                      {done ? "可招募" : RECRUIT_STATE_LABELS[state] ?? "招募中"}
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-default-400">招募位 {index + 1}</span>
+                      <span
+                        className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[11px] font-medium ${
+                          done
+                            ? "bg-emerald-500/12 text-emerald-600 dark:text-emerald-400"
+                            : "bg-default-500/10 text-default-500"
+                        }`}
+                      >
+                        <span className={`h-1.5 w-1.5 rounded-full ${done ? "bg-emerald-500" : "bg-default-400"}`} />
+                        {done ? "可招募" : RECRUIT_STATE_LABELS[state] ?? "招募中"}
+                      </span>
                     </div>
-                    <div className="num mt-0.5 truncate">
+                    <div className="num mt-2 text-lg font-semibold text-foreground">
                       {slot.finishTs
                         ? done
                           ? "已完成"
                           : formatCountdown(remainMs)
                         : "空闲"}
                     </div>
+                    <div className="num mt-1 text-[11px] text-default-400">
+                      {slot.finishTs
+                        ? done
+                          ? "可立即招募"
+                          : `完成于 ${formatUnixSeconds(slot.finishTs)}`
+                        : "尚未开始招募"}
+                    </div>
                   </div>
                 );
               })}
-              {recruit.length === 0 ? (
-                <div className="col-span-2 text-[11px] text-default-400">暂无招募数据</div>
-              ) : null}
             </div>
-          </div>
-        </div>
-      </SectionCard>
+          )}
+        </SectionCard>
+      ) : null}
 
       {/* 基建 */}
-      {info.building ? <BuildingSection building={info.building} nowMs={nowMs} /> : null}
+      {show("building") ? (
+        info.building ? (
+          <BuildingSection building={info.building} nowMs={nowMs} />
+        ) : (
+          <SectionCard title="基建" subtitle="无人机、设施排班、干员心情与待办状态" icon={Building2}>
+            <div className="rounded-xl bg-default-500/[0.05] p-6 text-center text-xs text-default-500">
+              暂无基建数据
+            </div>
+          </SectionCard>
+        )
+      ) : null}
 
       {/* 干员 */}
+      {show("characters") ? (
       <SectionCard
         title="干员"
         subtitle={`共 ${chars.length} 名干员，点击卡片查看技能与模组`}
@@ -1161,9 +1217,11 @@ export function ArknightsView({
           </div>
         )}
       </SectionCard>
+      ) : null}
 
       {/* 活动 */}
-      {activities.length > 0 ? (
+      {show("activities") ? (
+        activities.length > 0 ? (
         <SectionCard title="活动进度" subtitle="限时活动关卡通关进度" icon={Wrench}>
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
             {activities.slice(0, 12).map((activity) => (
@@ -1209,13 +1267,22 @@ export function ArknightsView({
             </div>
           ) : null}
         </SectionCard>
+        ) : (
+          <SectionCard title="活动进度" subtitle="限时活动关卡通关进度" icon={Wrench}>
+            <div className="rounded-xl bg-default-500/[0.05] p-6 text-center text-xs text-default-500">
+              暂无活动进度数据
+            </div>
+          </SectionCard>
+        )
       ) : null}
 
-      <OperatorModal
-        char={selectedChar}
-        info={selectedInfo}
-        onClose={() => setSelectedCharId(null)}
-      />
+      {show("characters") ? (
+        <OperatorModal
+          char={selectedChar}
+          info={selectedInfo}
+          onClose={() => setSelectedCharId(null)}
+        />
+      ) : null}
     </div>
   );
 }

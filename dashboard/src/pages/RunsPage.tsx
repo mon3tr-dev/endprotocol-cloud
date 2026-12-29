@@ -20,7 +20,7 @@ import {
   RotateCcw,
   Timer,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api";
 import EChart, { baseTooltip, chartTokens } from "../components/EChart";
@@ -40,6 +40,7 @@ import {
   formatShortDateTime,
 } from "../format";
 import { useThemeMode } from "../ThemeModeContext";
+import { getCachedRoleAvatarUrl, resolveRoleAvatar } from "../lib/sklandClient";
 import type { EChartsOption } from "echarts";
 import type { Paginated, RunDetailResponse, RunSummary } from "../types";
 
@@ -89,6 +90,8 @@ export function RunsPage() {
   const [detailError, setDetailError] = useState<unknown>(null);
   const [detailNonce, setDetailNonce] = useState(0);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [resolvedRoleAvatars, setResolvedRoleAvatars] = useState<Record<string, string>>({});
+  const requestedRoleAvatarsRef = useRef<Set<string>>(new Set());
 
   const loadList = useCallback(
     async (showLoading = true) => {
@@ -115,6 +118,34 @@ export function RunsPage() {
   useEffect(() => {
     void loadList(true);
   }, [loadList]);
+
+  // 签到明细里的角色头像同样只使用角色自己的游戏内头像（不使用森空岛账号头像）；
+  // 缺失时在浏览器端逐个解析并缓存，失败保留首字母占位。
+  useEffect(() => {
+    const pending = (detail?.items ?? []).filter(
+      (item) =>
+        !getCachedRoleAvatarUrl(item.roleKey) &&
+        !resolvedRoleAvatars[item.roleKey] &&
+        !requestedRoleAvatarsRef.current.has(item.roleKey),
+    );
+    if (pending.length === 0) return;
+    let cancelled = false;
+    void (async () => {
+      for (const item of pending) {
+        if (cancelled) return;
+        requestedRoleAvatarsRef.current.add(item.roleKey);
+        const avatar = await resolveRoleAvatar(item.roleKey);
+        if (avatar && !cancelled) {
+          setResolvedRoleAvatars((current) =>
+            current[item.roleKey] === avatar ? current : { ...current, [item.roleKey]: avatar },
+          );
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [detail, resolvedRoleAvatars]);
 
   const setOpenRun = useCallback(
     (runId: string | null) => {
@@ -683,7 +714,11 @@ export function RunsPage() {
                               <article key={item.roleKey} className="glass-soft rounded-2xl p-4">
                                 <div className="flex flex-wrap items-start justify-between gap-3">
                                   <div className="flex min-w-0 items-start gap-3">
-                                    <RoleAvatar name={item.nickname || item.roleId} game={item.game} />
+                                    <RoleAvatar
+                                      name={item.nickname || item.roleId}
+                                      game={item.game}
+                                      src={resolvedRoleAvatars[item.roleKey] ?? getCachedRoleAvatarUrl(item.roleKey)}
+                                    />
                                     <div className="min-w-0">
                                       <div className="flex flex-wrap items-center gap-2">
                                         <span className="truncate text-sm font-semibold text-foreground">

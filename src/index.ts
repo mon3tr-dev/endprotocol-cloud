@@ -6,6 +6,7 @@ import {
   handleRegister,
 } from "./auth";
 import { handleAdmin } from "./admin";
+import { handleMyAvatar, handleUserAvatar } from "./avatar";
 import {
   handleCheckinDetail,
   handleCheckins,
@@ -16,7 +17,19 @@ import {
   getRequiredConsentVersion,
   isRegistrationEnabled,
 } from "./db";
-import { handleGameDataDetail, handleGameDataRoles } from "./gamedata";
+import {
+  handleGameDataAccountAvatar,
+  handleGameDataCredentialRefresh,
+  handleGameDataRoleAvatar,
+  handleGameDataRoles,
+  handleGameDataSession,
+} from "./gamedata";
+import {
+  handleGachaList,
+  handleGachaRelay,
+  handleGachaRole,
+  handleGachaToken,
+} from "./gacha";
 import {
   ApiError,
   applyCors,
@@ -104,9 +117,16 @@ async function routeApi(
 
   if (parts[0] === "me") {
     if (parts.length === 1) return handleMe(request, env);
+    if (parts.length === 2 && parts[1] === "avatar") {
+      return handleMyAvatar(request, env);
+    }
     if (parts.length === 2 && parts[1] === "password") {
       return handleChangePassword(request, env);
     }
+  }
+
+  if (parts[0] === "users" && parts.length === 3 && parts[2] === "avatar") {
+    return handleUserAvatar(request, env, parts[1]);
   }
 
   if (parts.length === 1 && parts[0] === "data") {
@@ -135,8 +155,30 @@ async function routeApi(
     if (parts.length === 2 && parts[1] === "roles") {
       return handleGameDataRoles(request, env);
     }
-    if (parts.length === 2) {
-      return handleGameDataDetail(request, env, parts[1]);
+    if (parts.length === 3 && parts[2] === "session") {
+      return handleGameDataSession(request, env, parts[1]);
+    }
+    if (parts.length === 3 && parts[2] === "refresh-credential") {
+      return handleGameDataCredentialRefresh(request, env, parts[1]);
+    }
+    if (parts.length === 4 && parts[1] === "accounts" && parts[3] === "avatar") {
+      return handleGameDataAccountAvatar(request, env, parts[2]);
+    }
+    if (parts.length === 4 && parts[1] === "roles" && parts[3] === "avatar") {
+      return handleGameDataRoleAvatar(request, env, parts[2]);
+    }
+  }
+
+  if (parts[0] === "gacha") {
+    if (parts.length === 1) return handleGachaList(request, env);
+    if (parts.length === 3 && parts[1] === "roles") {
+      return handleGachaRole(request, env, parts[2]);
+    }
+    if (parts.length === 4 && parts[1] === "roles" && parts[3] === "token") {
+      return handleGachaToken(request, env, parts[2]);
+    }
+    if (parts.length === 5 && parts[1] === "roles" && parts[3] === "relay") {
+      return handleGachaRelay(request, env, parts[2], parts[4], url);
     }
   }
 

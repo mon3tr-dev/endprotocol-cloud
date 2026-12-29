@@ -57,6 +57,35 @@ describe("parseUploadPayload", () => {
     expect(detailsOf(error).some((detail) => detail.field === "accounts[0]")).toBe(true);
   });
 
+  it("accepts an optional http(s) account avatar and rejects unsafe links", () => {
+    const parsed = parseUploadPayload({
+      accounts: [
+        {
+          userId: "acc-1",
+          avatar: "https://bbs.hycdn.cn/image/avatar/u1.png",
+          cred: "c",
+          token: "t",
+          roles: [],
+        },
+      ],
+    });
+    expect(parsed.accounts[0].avatar).toBe("https://bbs.hycdn.cn/image/avatar/u1.png");
+
+    const error = expectApiError(() =>
+      parseUploadPayload({
+        accounts: [
+          { userId: "acc-1", avatar: "javascript:alert(1)", cred: "c", token: "t", roles: [] },
+          { userId: "acc-2", avatar: "ftp://example.com/a.png", cred: "c", token: "t", roles: [] },
+          { userId: "acc-3", avatar: "not a url", cred: "c", token: "t", roles: [] },
+        ],
+      }),
+    );
+    const fields = detailsOf(error).map((detail) => detail.field);
+    expect(fields).toContain("accounts[0].avatar");
+    expect(fields).toContain("accounts[1].avatar");
+    expect(fields).toContain("accounts[2].avatar");
+  });
+
   it("accepts hytoken without cred/token", () => {
     const parsed = parseUploadPayload({
       accounts: [{ userId: "acc-1", hytoken: "hy", roles: [] }],

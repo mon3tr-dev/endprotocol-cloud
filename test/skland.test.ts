@@ -66,6 +66,7 @@ describe("error classification", () => {
   it("returns expected failure kinds", () => {
     expect(classifyBusinessError(10001, "参数错误")).toBe("bad_request");
     expect(classifyBusinessError(10000, "请求异常")).toBe("session_invalid");
+    expect(classifyBusinessError(10002, "用户未登录")).toBe("session_invalid");
     expect(classifyBusinessError(10002, "签名错误")).toBe("signature");
     expect(classifyBusinessError(10002, "anything", 240)).toBe("clock_skew");
     expect(classifyBusinessError(400, "invalid token")).toBe("auth");
@@ -73,6 +74,13 @@ describe("error classification", () => {
     expect(classifyBusinessError(500, "internal")).toBe("server");
     expect(classifyBusinessError(-1, "unknown")).toBe("server");
     expect(classifyBusinessError(123, "something else")).toBe("unknown");
+  });
+
+  it("treats 10002 用户未登录 as session-invalid but not 10001 parameter errors", () => {
+    expect(isSessionInvalid(10002, "用户未登录")).toBe(true);
+    expect(isSessionInvalid(10002, "用户未登录（session expired）")).toBe(true);
+    expect(isSessionInvalid(10001, "参数错误")).toBe(false);
+    expect(isSessionInvalid(10002, "签名错误")).toBe(false);
   });
 });
 
@@ -228,6 +236,52 @@ describe("callSklandApi credential refresh", () => {
       type: 0,
     });
     expect(JSON.parse(calls[2].body)).toEqual({ kind: 1, code: "sk-code" });
+  });
+
+  it("refreshes cred/token via hytoken on 10002 用户未登录 and retries", async () => {
+    const calls: Array<{ url: string; body: string; cred?: string }> = [];
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const body = typeof init?.body === "string" ? init.body : "";
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      calls.push({ url, body, cred: headers.cred });
+      if (url.endsWith("/user/oauth2/v2/grant")) {
+        return jsonResponse({ status: 0, data: { code: "sk-code" } });
+      }
+      if (url.endsWith("/api/v1/user/auth/generate_cred_by_code")) {
+        return jsonResponse({ code: 0, data: { cred: "fresh-cred", token: "fresh-token", userId: "u1" } });
+      }
+      if (url.includes("/api/v1/game/endfield/card/detail")) {
+        if (headers.cred === "stale-cred") {
+          return jsonResponse({ code: 10002, message: "用户未登录" }, 401);
+        }
+        return jsonResponse({ code: 0, message: "OK", data: { detail: { base: {} } } });
+      }
+      throw new Error(`unexpected url ${url}`);
+    }) as unknown as typeof fetch;
+
+    const result = await callSklandApi(makeEnv(), {
+      method: "GET",
+      path: "/api/v1/game/endfield/card/detail",
+      query: "roleId=1&serverId=1&userId=u1",
+      cred: "stale-cred",
+      token: "stale-token",
+      hytoken: "hytoken-value",
+      fetchImpl,
+      calculateSignImpl: () => "sig",
+    });
+
+    expect(result.ok).toBe(true);
+    expect(result.cred).toBe("fresh-cred");
+    expect(result.token).toBe("fresh-token");
+    expect(result.refreshedCredential).toBe(true);
+    expect(calls.map((call) => call.url)).toEqual([
+      "https://zonai.skland.com/api/v1/game/endfield/card/detail?roleId=1&serverId=1&userId=u1",
+      "https://as.hypergryph.com/user/oauth2/v2/grant",
+      "https://zonai.skland.com/api/v1/user/auth/generate_cred_by_code",
+      "https://zonai.skland.com/api/v1/game/endfield/card/detail?roleId=1&serverId=1&userId=u1",
+    ]);
+    expect(calls[3].cred).toBe("fresh-cred");
   });
 
   it("does not retry bad_request failures", async () => {

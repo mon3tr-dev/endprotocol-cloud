@@ -125,7 +125,7 @@ export function preflightResponse(request: Request, env: Env): Response {
   headers.set("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS");
   headers.set(
     "Access-Control-Allow-Headers",
-    "Authorization, Content-Type, X-EndProtocol-Client",
+    "Authorization, Content-Type, X-EndProtocol-Client, X-Gacha-Token",
   );
   headers.set("Access-Control-Max-Age", "86400");
   return new Response(null, { status: 204, headers });

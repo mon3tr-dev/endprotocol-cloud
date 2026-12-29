@@ -25,6 +25,8 @@ export interface PublicUser {
   banned: boolean;
   bannedAt: string | null;
   banReason: string | null;
+  /** 自定义头像 URL（相对路径；未上传为 null） */
+  avatarUrl: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -148,6 +150,7 @@ export interface RoleView {
   nickname: string | null;
   level: number | null;
   accountUserId: string;
+  avatar?: string | null;
   cloudSign: boolean;
   lastStatus: CheckinStatus | null;
   lastRunId: string | null;
@@ -170,6 +173,7 @@ export interface Paginated<T> {
 export interface DataAccountSummary {
   userId: string;
   nickname: string;
+  avatar?: string | null;
   roleCount: number;
   games: { endfield: number; arknights: number };
   credentialStatus: "ready" | "refreshable" | "missing";
@@ -194,7 +198,7 @@ export interface DataResponse {
 }
 
 /* ------------------------------------------------------------------ */
-/* 游戏数据（来自森空岛接口，经云端代理）                               */
+/* 游戏数据（浏览器直连森空岛接口拉取，云端仅下发会话凭据与 dId）        */
 /* ------------------------------------------------------------------ */
 
 export interface GameDataRoleItem {
@@ -205,6 +209,7 @@ export interface GameDataRoleItem {
   nickname: string | null;
   level: number | null;
   accountUserId: string;
+  avatar?: string | null;
   credentialStatus: "ready" | "refreshable" | "missing";
 }
 
@@ -214,6 +219,30 @@ export interface GameDataRolesResponse {
     total: number;
     hasProfile: boolean;
   };
+}
+
+export interface GameAccountCredential {
+  userId: string;
+  cred: string;
+  token: string;
+}
+
+export interface GameDataSessionResponse {
+  role: {
+    key: string;
+    roleId: string;
+    game: Game;
+    serverId: string;
+    nickname: string | null;
+    level: number | null;
+    accountUserId: string;
+    bindingUid: string;
+  };
+  account: GameAccountCredential;
+}
+
+export interface GameDataCredentialRefreshResponse {
+  account: GameAccountCredential;
 }
 
 export interface GameDataResponse {
@@ -277,4 +306,126 @@ export interface AdminRunDetailResponse {
   run: RunSummary;
   user: { id: string; email: string | null; displayName: string | null };
   items: RunDetailItem[];
+}
+
+
+/* ------------------------------------------------------------------ */
+/* 抽卡记录                                                            */
+/* ------------------------------------------------------------------ */
+
+export interface GachaPoolInfo {
+  poolName: string;
+  poolType: string;
+}
+
+/** 卡池类型（页面分类用，对应终末地 poolType 前缀；weapon 为独立武器寻访分类） */
+export type GachaPoolKind = "special" | "joint" | "normal" | "weapon";
+
+/** 页面分类：GachaPoolKind 外加 all（全部角色：限定+联合+常驻，不含武器） */
+export type GachaCategory = GachaPoolKind | "all";
+
+/**
+ * 单条抽卡记录（与客户端本地 GachaRecord / 云端清洗后的形状一致）。
+ *
+ * 终末地与《明日方舟》共用同一形状：rarity 是星数，seqId 是稳定唯一键，kind 为 draw。
+ */
+export interface GachaRecord {
+  [key: string]: unknown;
+  kind: string;
+  poolId: string;
+  poolName: string;
+  nameText: string;
+  charId?: string | null;
+  charName?: string | null;
+  weaponId?: string | null;
+  weaponName?: string | null;
+  weaponType?: string | null;
+  rarity?: number | null;
+  isFree?: boolean | null;
+  isNew?: boolean | null;
+  gachaTs: string;
+  seqId: string;
+  pos?: number | null;
+}
+
+export interface GachaDataset {
+  schemaVersion: 1;
+  roleKey: string;
+  roleId: string;
+  game: Game;
+  revision: number;
+  updatedAt: string;
+  updatedBy: string;
+  lastSyncTime: number | null;
+  pools: Record<string, GachaPoolInfo>;
+  records: GachaRecord[];
+  weaponPools: Record<string, GachaPoolInfo>;
+  weaponRecords: GachaRecord[];
+}
+
+export interface GachaSummary {
+  roleKey: string;
+  roleId: string;
+  game: Game;
+  nickname: string | null;
+  revision: number;
+  recordCount: number;
+  weaponRecordCount: number;
+  lastSyncTime: number | null;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface GachaRoleResponse {
+  role: RoleView;
+  summary: GachaSummary;
+  dataset: GachaDataset | null;
+}
+
+export interface GachaMergeConflict {
+  kind: "char" | "weapon";
+  seqId: string;
+  resolution: "existing" | "incoming" | "merged";
+  fields?: string[];
+  overwritten?: boolean;
+}
+
+export interface GachaMergeResult {
+  addedRecords: number;
+  addedWeaponRecords: number;
+  updatedRecords: number;
+  updatedWeaponRecords: number;
+  unchangedRecords: number;
+  unchangedWeaponRecords: number;
+  retainedExistingRecords: number;
+  retainedExistingWeaponRecords: number;
+  removedExistingRecords: number;
+  removedExistingWeaponRecords: number;
+  conflictCount: number;
+  conflicts: GachaMergeConflict[];
+  conflictsTruncated: boolean;
+  replaced: boolean;
+  changed: boolean;
+}
+
+export interface GachaUploadResponse extends GachaRoleResponse {
+  merge: GachaMergeResult;
+}
+
+export interface GachaTokenResponse {
+  role: {
+    key: string;
+    roleId: string;
+    game: Game;
+    serverId: string;
+    nickname: string | null;
+    level: number | null;
+    accountUserId: string;
+    bindingUid: string;
+  };
+  token: string;
+}
+
+export interface GachaLibraryResponse {
+  data: GachaSummary[];
 }

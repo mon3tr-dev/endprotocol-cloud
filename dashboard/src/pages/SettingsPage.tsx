@@ -17,15 +17,26 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
+  Upload,
   UserRound,
 } from "lucide-react";
-import { useCallback, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useNavigate } from "react-router-dom";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
 import { ConfirmDialog } from "../components/ConfirmDialog";
-import { PageHeader, SectionCard } from "../components/ui";
+import { TurnstileWidget } from "../components/TurnstileWidget";
+import { AccountAvatar, PageHeader, SectionCard } from "../components/ui";
 import { formatDateTime } from "../format";
+import { resizeAvatarImage } from "../lib/avatarImage";
 import { useThemeMode, type ThemeMode } from "../ThemeModeContext";
 
 const FIELD_CLASSES = {
@@ -172,11 +183,106 @@ export function SettingsPage() {
     [],
   );
 
+  // ---- 自定义头像（仅用于 Cloud 服务展示；上传前验证 Turnstile）----
+  const [turnstile, setTurnstile] = useState<{ enabled: boolean; siteKey: string } | null>(null);
+  const [avatarBlob, setAvatarBlob] = useState<Blob | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const [avatarTurnstileToken, setAvatarTurnstileToken] = useState("");
+  const [avatarTurnstileKey, setAvatarTurnstileKey] = useState(0);
+  const [avatarUploading, setAvatarUploading] = useState(false);
+  const [avatarRemoving, setAvatarRemoving] = useState(false);
+  const [avatarError, setAvatarError] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api
+      .health()
+      .then((result) => {
+        if (!cancelled) setTurnstile(result.turnstile ?? null);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (avatarPreview) URL.revokeObjectURL(avatarPreview);
+    };
+  }, [avatarPreview]);
+
   if (!user) return null;
 
   const hasData = Boolean(user.consentGranted && user.dataUploadedAt);
   const trimmedName = displayName.trim();
   const nameChanged = (user.displayName ?? "") !== trimmedName;
+
+  const turnstileEnabled = Boolean(turnstile?.enabled && turnstile.siteKey);
+
+  const clearAvatarSelection = () => {
+    setAvatarBlob(null);
+    setAvatarPreview(null);
+    setAvatarTurnstileToken("");
+    setAvatarTurnstileKey((value) => value + 1);
+    setAvatarError(null);
+  };
+
+  const handleAvatarFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setAvatarError(null);
+    try {
+      const blob = await resizeAvatarImage(file);
+      setAvatarBlob(blob);
+      setAvatarPreview(URL.createObjectURL(blob));
+      setAvatarTurnstileToken("");
+      setAvatarTurnstileKey((value) => value + 1);
+    } catch (err) {
+      setAvatarError(err instanceof Error ? err.message : "图片处理失败");
+    }
+  };
+
+  const handleUploadAvatar = async () => {
+    if (!avatarBlob) return;
+    if (turnstileEnabled && !avatarTurnstileToken) {
+      setAvatarError("请先完成安全验证再保存头像");
+      return;
+    }
+    setAvatarUploading(true);
+    setAvatarError(null);
+    try {
+      const result = await api.uploadAvatar(avatarBlob, avatarTurnstileToken || undefined);
+      setUser(result.user);
+      setAvatarBlob(null);
+      setAvatarPreview(null);
+      setAvatarTurnstileToken("");
+      setAvatarTurnstileKey((value) => value + 1);
+      notify("头像已更新", "success");
+    } catch (err) {
+      setAvatarTurnstileToken("");
+      setAvatarTurnstileKey((value) => value + 1);
+      notify("头像上传失败", "danger", formatApiError(err));
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setAvatarRemoving(true);
+    setAvatarError(null);
+    try {
+      const result = await api.deleteAvatar();
+      setUser(result.user);
+      notify("头像已移除", "success");
+    } catch (err) {
+      notify("移除头像失败", "danger", formatApiError(err));
+    } finally {
+      setAvatarRemoving(false);
+    }
+  };
 
   const handleSaveProfile = async () => {
     setProfileBusy(true);
@@ -287,6 +393,95 @@ export function SettingsPage() {
           icon={UserRound}
         >
           <div className="space-y-4">
+            <div className="space-y-3 rounded-xl border hairline bg-default-500/[0.03] p-3">
+              <div className="flex flex-wrap items-center gap-4">
+                <AccountAvatar
+                  name={user.displayName || user.email || "U"}
+                  src={avatarPreview ?? user.avatarUrl}
+                  size="xl"
+                />
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-medium text-foreground">自定义头像</div>
+                  <p className="mt-0.5 max-w-md text-[11px] leading-4 text-default-500">
+                    仅用于 Cloud 服务展示，与游戏数据获取无关；支持 JPG / PNG / WebP，会自动裁剪为
+                    256×256，上传前需完成人机验证。
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    ref={avatarInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    className="hidden"
+                    onChange={(event) => void handleAvatarFile(event)}
+                  />
+                  <Button
+                    size="sm"
+                    variant="flat"
+                    startContent={<Upload size={14} />}
+                    isDisabled={avatarUploading || avatarRemoving}
+                    onPress={() => avatarInputRef.current?.click()}
+                  >
+                    选择图片
+                  </Button>
+                  {avatarBlob ? (
+                    <>
+                      <Button
+                        size="sm"
+                        color="primary"
+                        startContent={<Save size={14} />}
+                        isLoading={avatarUploading}
+                        isDisabled={avatarUploading || avatarRemoving}
+                        onPress={() => void handleUploadAvatar()}
+                      >
+                        保存头像
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="light"
+                        isDisabled={avatarUploading}
+                        onPress={clearAvatarSelection}
+                      >
+                        取消
+                      </Button>
+                    </>
+                  ) : null}
+                  {user.avatarUrl ? (
+                    <Button
+                      size="sm"
+                      variant="light"
+                      color="danger"
+                      startContent={<Trash2 size={14} />}
+                      isLoading={avatarRemoving}
+                      isDisabled={avatarUploading || avatarRemoving}
+                      onPress={() => void handleRemoveAvatar()}
+                    >
+                      移除
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
+              {avatarBlob && turnstileEnabled && turnstile ? (
+                <div className="space-y-1.5">
+                  <div className="text-[11px] font-medium text-default-500">
+                    安全验证（Cloudflare Turnstile），完成后点击「保存头像」
+                  </div>
+                  <TurnstileWidget
+                    key={`avatar-${avatarTurnstileKey}`}
+                    siteKey={turnstile.siteKey}
+                    action="avatar"
+                    onToken={setAvatarTurnstileToken}
+                    onError={() => setAvatarTurnstileToken("")}
+                  />
+                </div>
+              ) : null}
+              {avatarError ? (
+                <p className="flex items-center gap-1.5 text-[11px] text-rose-600 dark:text-rose-300">
+                  <AlertCircle size={13} /> {avatarError}
+                </p>
+              ) : null}
+            </div>
+
             <div className="grid gap-4 sm:grid-cols-2">
               <Input
                 label="邮箱"
@@ -362,9 +557,11 @@ export function SettingsPage() {
         <section className="glass-card relative overflow-hidden rounded-2xl border p-5 sm:p-6 xl:col-span-5">
           <div className="pointer-events-none absolute -right-16 -top-20 h-48 w-48 rounded-full bg-primary/20 blur-3xl" />
           <div className="relative flex items-center gap-4">
-            <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-indigo-500 text-lg font-semibold text-white shadow-lg shadow-indigo-500/20">
-              {(user.displayName || user.email || "U").slice(0, 1).toUpperCase()}
-            </span>
+            <AccountAvatar
+              name={user.displayName || user.email || "U"}
+              src={avatarPreview ?? user.avatarUrl}
+              size="xl"
+            />
             <div className="min-w-0">
               <div className="truncate text-base font-semibold tracking-tight text-foreground">
                 {user.displayName || "未设置显示名称"}

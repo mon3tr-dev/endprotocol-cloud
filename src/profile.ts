@@ -139,6 +139,7 @@ export function parseUploadPayload(body: Record<string, unknown>): ParsedUpload 
       const nickname = cleanString(rawAccount.nickname, `${prefix}.nickname`, details, {
         max: 80,
       });
+      const avatar = normalizeAvatarUrl(rawAccount.avatar, details, `${prefix}.avatar`);
       const cred = cleanString(rawAccount.cred, `${prefix}.cred`, details, { max: 8192 });
       const token = cleanString(rawAccount.token, `${prefix}.token`, details, { max: 8192 });
       const hytoken = cleanString(rawAccount.hytoken, `${prefix}.hytoken`, details, {
@@ -219,6 +220,18 @@ export function parseUploadPayload(body: Record<string, unknown>): ParsedUpload 
               }
             }
 
+            let u8Authorized = true;
+            if (rawRole.u8Authorized !== undefined) {
+              if (typeof rawRole.u8Authorized !== "boolean") {
+                details.push({
+                  field: `${rolePrefix}.u8Authorized`,
+                  message: "u8Authorized 必须是布尔值",
+                });
+              } else {
+                u8Authorized = rawRole.u8Authorized;
+              }
+            }
+
             let cloudSign: boolean;
             if (rawRole.cloudSign !== undefined) {
               if (typeof rawRole.cloudSign !== "boolean") {
@@ -256,12 +269,13 @@ export function parseUploadPayload(body: Record<string, unknown>): ParsedUpload 
               level,
               bindingUid,
               cloudSign,
+              u8Authorized,
             });
           });
         }
       }
 
-      accounts.push({ userId, nickname, cred, token, hytoken, roles });
+      accounts.push({ userId, nickname, avatar, cred, token, hytoken, roles });
     });
   }
 
@@ -271,6 +285,43 @@ export function parseUploadPayload(body: Record<string, unknown>): ParsedUpload 
   if (details.length > 0) throw validationError(details);
 
   return { accounts, autoSignRoleIds, source };
+}
+
+/**
+ * 规范化账号头像 URL（可选字段）：空值返回空串；非法值写入 `details` 并返回空串。
+ * 只接受 http(s) 链接，避免把 `javascript:` / `data:` 等写进可被 `<img>` 渲染的字段。
+ */
+export function normalizeAvatarUrl(
+  value: unknown,
+  details: ErrorDetail[],
+  field: string,
+): string {
+  if (value === undefined || value === null) return "";
+  if (typeof value !== "string") {
+    details.push({ field, message: "必须是字符串" });
+    return "";
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed.length > 1024) {
+    details.push({ field, message: "长度不能超过 1024 个字符" });
+    return "";
+  }
+  if (CONTROL_CHARS.test(trimmed)) {
+    details.push({ field, message: "不能包含控制字符" });
+    return "";
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      details.push({ field, message: "必须是 http(s) 链接" });
+      return "";
+    }
+  } catch {
+    details.push({ field, message: "必须是合法的 http(s) 链接" });
+    return "";
+  }
+  return trimmed;
 }
 
 export function assertClientUploadAllowed(request: Request): void {
@@ -306,6 +357,7 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
       return {
         userId: account.userId,
         nickname: account.nickname,
+        avatar: account.avatar ?? null,
         roleCount: account.roles.length,
         games: { endfield, arknights },
         credentialStatus:
@@ -373,6 +425,34 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
 
     await writeProfile(env, user.id, profile);
 
+    // 保留浏览器端按角色解析出的游戏内头像：账号头像（新/旧）都不是角色头像，
+    // 与任一账号头像相同的旧值被视为历史污染并丢弃，由浏览器重新解析。
+    let previousAccountAvatar = new Map<string, string>();
+    try {
+      const existingProfile = await readProfile(env, user.id);
+      previousAccountAvatar = new Map(
+        (existingProfile?.accounts ?? []).map((account) => [account.userId, account.avatar || ""]),
+      );
+    } catch {
+      // 旧数据损坏时忽略，按无历史头像处理
+    }
+    const nextAccountAvatar = new Map(
+      parsed.accounts.map((account) => [account.userId, account.avatar || ""]),
+    );
+    const existingRoleRows = await env.DB.prepare(
+      "SELECT role_key, account_user_id, avatar FROM role_index WHERE user_id = ?",
+    )
+      .bind(user.id)
+      .all<{ role_key: string; account_user_id: string; avatar: string | null }>();
+    const preservedRoleAvatar = new Map<string, string>();
+    for (const row of existingRoleRows.results ?? []) {
+      const avatar = row.avatar ?? "";
+      if (!avatar) continue;
+      if (avatar === (previousAccountAvatar.get(row.account_user_id) ?? "")) continue;
+      if (avatar === (nextAccountAvatar.get(row.account_user_id) ?? "")) continue;
+      preservedRoleAvatar.set(row.role_key, avatar);
+    }
+
     const statements = [
       env.DB.prepare(
         `UPDATE users
@@ -396,9 +476,9 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
         statements.push(
           env.DB.prepare(
             `INSERT INTO role_index (
-               user_id, role_key, role_id, account_user_id, game, server_id, nickname, level,
+               user_id, role_key, role_id, account_user_id, game, server_id, nickname, level, avatar,
                cloud_sign, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ).bind(
             user.id,
             roleKey(role.game, role.roleId),
@@ -408,6 +488,7 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
             role.serverId,
             role.nickname || null,
             role.level,
+            preservedRoleAvatar.get(roleKey(role.game, role.roleId)) ?? null,
             role.cloudSign ? 1 : 0,
             now,
             now,
@@ -445,6 +526,7 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
     await env.DB.batch([
       env.DB.prepare("DELETE FROM run_items WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM runs WHERE user_id = ?").bind(user.id),
+      env.DB.prepare("DELETE FROM gacha_index WHERE user_id = ?").bind(user.id),
       env.DB.prepare("DELETE FROM role_index WHERE user_id = ?").bind(user.id),
       env.DB.prepare(
         `UPDATE users

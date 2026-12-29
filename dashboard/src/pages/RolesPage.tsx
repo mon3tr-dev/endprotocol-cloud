@@ -34,6 +34,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { api, formatApiError } from "../api";
 import { useAuth } from "../AuthContext";
+import { useActiveGame } from "../GameContext";
 import {
   EmptyState,
   ErrorState,
@@ -50,6 +51,10 @@ import {
   gameLabels,
   roleStatusLabels,
 } from "../format";
+import {
+  getCachedRoleAvatarUrl,
+  resolveRoleAvatar,
+} from "../lib/sklandClient";
 import type { OverviewResponse, Paginated, RoleView } from "../types";
 
 type RoleStatsWithGames = OverviewResponse["roles"];
@@ -100,10 +105,11 @@ export function RolesPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
+  const { activeGame, setActiveGame } = useActiveGame();
+  const game = activeGame;
 
   const [searchInput, setSearchInput] = useState(() => searchParams.get("search") ?? "");
   const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get("search") ?? "");
-  const [game, setGame] = useState(() => searchParams.get("game") ?? "");
   const [status, setStatus] = useState(() => searchParams.get("status") ?? "");
   const [cloudSign, setCloudSign] = useState(() => searchParams.get("cloudSign") ?? "");
   const [view, setView] = useState<"table" | "grid">("table");
@@ -116,6 +122,8 @@ export function RolesPage() {
   const [error, setError] = useState<unknown>(null);
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [toggling, setToggling] = useState<Set<string>>(new Set());
+  const [resolvedRoleAvatars, setResolvedRoleAvatars] = useState<Record<string, string>>({});
+  const requestedRoleAvatarsRef = useRef<Set<string>>(new Set());
   const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -125,6 +133,17 @@ export function RolesPage() {
     }, 320);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
+
+  // 兼容旧链接 /roles?game=arknights：写入全局游戏切换后由游戏开关统一驱动
+  useEffect(() => {
+    const param = searchParams.get("game");
+    if (param === "endfield" || param === "arknights") setActiveGame(param);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    setPage(0);
+  }, [activeGame]);
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -170,14 +189,54 @@ export function RolesPage() {
     void load();
   }, [load]);
 
-  const hasActiveFilters = Boolean(searchInput.trim() || game || status || cloudSign);
+  // 角色头像只来自该角色自己的游戏数据（与本地客户端一致）：缺失时由浏览器直连森空岛逐个补全，
+  // 不能使用森空岛账号头像（那是账号级展示用图）。串行执行避免同时向上游并发过多请求。
+  useEffect(() => {
+    const pending = (data?.data ?? []).filter(
+      (row) =>
+        !row.avatar &&
+        !getCachedRoleAvatarUrl(row.key) &&
+        !requestedRoleAvatarsRef.current.has(row.key),
+    );
+    if (pending.length === 0) return;
+
+    let cancelled = false;
+    void (async () => {
+      for (const row of pending) {
+        if (cancelled) return;
+        requestedRoleAvatarsRef.current.add(row.key);
+        const avatar = await resolveRoleAvatar(row.key);
+        if (avatar) {
+          if (!cancelled) {
+            setResolvedRoleAvatars((current) =>
+              current[row.key] === avatar ? current : { ...current, [row.key]: avatar },
+            );
+          }
+          continue;
+        }
+        // 失败不写入占位缓存，下次刷新页面会重试。
+        if (cancelled) requestedRoleAvatarsRef.current.delete(row.key);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [data]);
+
+  const avatarOf = useCallback(
+    (row: RoleView): string | null =>
+      // 仅使用角色专属游戏内头像：服务端回写值 → 本轮解析结果 → 本地缓存；缺失时显示首字母占位。
+      row.avatar ?? resolvedRoleAvatars[row.key] ?? getCachedRoleAvatarUrl(row.key) ?? null,
+    [resolvedRoleAvatars],
+  );
+
+  const hasActiveFilters = Boolean(searchInput.trim() || status || cloudSign);
   const rows = data?.data ?? [];
   const canSign = Boolean(user?.consentGranted && user?.dataUploadedAt);
 
   const clearFilters = () => {
     setSearchInput("");
     setDebouncedSearch("");
-    setGame("");
     setStatus("");
     setCloudSign("");
     setPage(0);
@@ -237,13 +296,14 @@ export function RolesPage() {
 
   const totalPages = data ? Math.max(1, Math.ceil(data.meta.total / limit)) : 1;
   const currentPage = Math.min(page, totalPages - 1);
+  const scopedStats = stats ? stats.byGame[activeGame] : null;
 
   return (
     <div className="space-y-5">
       <PageHeader
         eyebrow="Roles"
         title="角色"
-        description="按角色控制云端定时签到，查看最近一次签到结果与错误信息"
+        description={`${gameLabels[activeGame]} · 按角色控制云端定时签到，查看最近一次签到结果与错误信息`}
         updatedAt={updatedAt}
         actions={
           <>
@@ -273,14 +333,14 @@ export function RolesPage() {
         </div>
       ) : null}
 
-      {stats ? (
+      {scopedStats ? (
         <div className="glass-card grid grid-cols-2 gap-1 rounded-2xl border p-3 sm:grid-cols-3 lg:grid-cols-6">
-          <CompactStat label="角色总数" value={stats.total} icon={UsersRound} tone="bg-slate-500/10 text-slate-600 dark:text-slate-300" />
-          <CompactStat label="已启用定时签到" value={stats.cloudSignEnabled} icon={CalendarClock} tone="bg-primary/12 text-primary" />
-          <CompactStat label="今日待签到" value={stats.pendingToday} icon={Clock3} tone="bg-amber-500/14 text-amber-600 dark:text-amber-400" />
-          <CompactStat label="最近成功" value={stats.success} icon={CircleCheckBig} tone="bg-emerald-500/12 text-emerald-600 dark:text-emerald-400" />
-          <CompactStat label="最近已签到" value={stats.alreadySigned} icon={CheckCheck} tone="bg-sky-500/12 text-sky-600 dark:text-sky-400" />
-          <CompactStat label="最近失败" value={stats.failed} icon={CircleX} tone="bg-rose-500/12 text-rose-600 dark:text-rose-400" />
+          <CompactStat label="角色总数" value={scopedStats.total} icon={UsersRound} tone="bg-slate-500/10 text-slate-600 dark:text-slate-300" />
+          <CompactStat label="已启用定时签到" value={scopedStats.cloudSignEnabled} icon={CalendarClock} tone="bg-primary/12 text-primary" />
+          <CompactStat label="今日待签到" value={scopedStats.pendingToday} icon={Clock3} tone="bg-amber-500/14 text-amber-600 dark:text-amber-400" />
+          <CompactStat label="最近成功" value={scopedStats.success} icon={CircleCheckBig} tone="bg-emerald-500/12 text-emerald-600 dark:text-emerald-400" />
+          <CompactStat label="最近已签到" value={scopedStats.alreadySigned} icon={CheckCheck} tone="bg-sky-500/12 text-sky-600 dark:text-sky-400" />
+          <CompactStat label="最近失败" value={scopedStats.failed} icon={CircleX} tone="bg-rose-500/12 text-rose-600 dark:text-rose-400" />
         </div>
       ) : null}
 
@@ -313,24 +373,6 @@ export function RolesPage() {
               input: "text-sm",
             }}
           />
-
-          <Select
-            aria-label="按游戏筛选"
-            size="sm"
-            variant="bordered"
-            className="w-[132px]"
-            classNames={SELECT_CLASSES}
-            selectedKeys={[game || "all"]}
-            onSelectionChange={(keys) => {
-              const key = Array.from(keys as Set<string>)[0] ?? "all";
-              setGame(key === "all" ? "" : key);
-              setPage(0);
-            }}
-          >
-            <SelectItem key="all">全部游戏</SelectItem>
-            <SelectItem key="endfield">{gameLabels.endfield}</SelectItem>
-            <SelectItem key="arknights">{gameLabels.arknights}</SelectItem>
-          </Select>
 
           <Select
             aria-label="按最近状态筛选"
@@ -493,7 +535,11 @@ export function RolesPage() {
                     <TableRow key={row.key}>
                       <TableCell>
                         <div className="flex items-center gap-3">
-                          <RoleAvatar name={roleDisplayName(row)} game={row.game} />
+                          <RoleAvatar
+                            name={roleDisplayName(row)}
+                            game={row.game}
+                            src={avatarOf(row)}
+                          />
                           <div className="min-w-0">
                             <div className="truncate text-sm font-semibold text-foreground">
                               {row.nickname || "未命名角色"}
@@ -582,7 +628,12 @@ export function RolesPage() {
                   className="glass-soft group flex flex-col rounded-2xl p-4 transition hover:border-primary/30"
                 >
                   <div className="flex items-start gap-3">
-                    <RoleAvatar name={roleDisplayName(row)} game={row.game} size="lg" />
+                    <RoleAvatar
+                      name={roleDisplayName(row)}
+                      game={row.game}
+                      size="lg"
+                      src={avatarOf(row)}
+                    />
                     <div className="min-w-0 flex-1">
                       <div className="truncate text-sm font-semibold text-foreground">
                         {row.nickname || "未命名角色"}

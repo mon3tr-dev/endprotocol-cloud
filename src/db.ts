@@ -26,8 +26,26 @@ export function runKey(userId: string, runId: string): string {
   return `users/${userId}/runs/${runId}.json`;
 }
 
+export function gachaKey(userId: string, roleKey: string): string {
+  return `users/${userId}/gacha/${encodeURIComponent(roleKey)}.json`;
+}
+
 export function userPrefix(userId: string): string {
   return `users/${userId}/`;
+}
+
+export function userAvatarR2Key(userId: string): string {
+  return `${userPrefix(userId)}avatar`;
+}
+
+/** 自定义头像 URL（带更新时间作为版本参数，更新后换 URL 以击穿缓存）。 */
+export function userAvatarUrl(row: Pick<UserRow, "id" | "avatar_updated_at">): string | null {
+  if (!row.avatar_updated_at) return null;
+  const parsed = Date.parse(row.avatar_updated_at);
+  const version = Number.isFinite(parsed)
+    ? String(parsed)
+    : encodeURIComponent(row.avatar_updated_at);
+  return `/api/v1/users/${encodeURIComponent(row.id)}/avatar?v=${version}`;
 }
 
 export function makeUserId(): string {
@@ -60,6 +78,7 @@ export function publicUser(row: UserRow): PublicUser {
     banned: Boolean(row.banned_at),
     bannedAt: row.banned_at ?? null,
     banReason: row.ban_reason ?? null,
+    avatarUrl: userAvatarUrl(row),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -107,6 +126,7 @@ export async function deleteUserAccount(env: Env, userId: string): Promise<void>
   await env.DB.batch([
     env.DB.prepare("DELETE FROM run_items WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM runs WHERE user_id = ?").bind(userId),
+    env.DB.prepare("DELETE FROM gacha_index WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM role_index WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId),
     env.DB.prepare("DELETE FROM audit_log WHERE user_id = ?").bind(userId),
@@ -242,6 +262,7 @@ export interface RoleView {
   nickname: string | null;
   level: number | null;
   accountUserId: string;
+  avatar: string | null;
   cloudSign: boolean;
   lastStatus: RoleIndexRow["last_status"];
   lastRunId: string | null;
@@ -261,6 +282,7 @@ export function roleView(row: RoleIndexRow): RoleView {
     nickname: row.nickname,
     level: row.level,
     accountUserId: row.account_user_id,
+    avatar: row.avatar ?? null,
     cloudSign: Boolean(row.cloud_sign),
     lastStatus: row.last_status,
     lastRunId: row.last_run_id,
