@@ -14,6 +14,7 @@ import {
 import { ApiError, type ErrorDetail, jsonResponse, readJsonBody, requireMethod } from "./http";
 import { nowIso, sanitizeMessage } from "./time";
 import type {
+  CheckinStatus,
   CloudAccount,
   CloudProfile,
   Env,
@@ -439,13 +440,29 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
     const nextAccountAvatar = new Map(
       parsed.accounts.map((account) => [account.userId, account.avatar || ""]),
     );
+    type PreservedRoleRow = {
+      role_key: string;
+      account_user_id: string;
+      avatar: string | null;
+      last_status: CheckinStatus | null;
+      last_run_id: string | null;
+      last_run_date: string | null;
+      last_checked_at: string | null;
+      last_code: number | null;
+      last_error: string | null;
+      created_at: string;
+    };
     const existingRoleRows = await env.DB.prepare(
-      "SELECT role_key, account_user_id, avatar FROM role_index WHERE user_id = ?",
+      `SELECT role_key, account_user_id, avatar, last_status, last_run_id, last_run_date,
+              last_checked_at, last_code, last_error, created_at
+       FROM role_index WHERE user_id = ?`,
     )
       .bind(user.id)
-      .all<{ role_key: string; account_user_id: string; avatar: string | null }>();
+      .all<PreservedRoleRow>();
     const preservedRoleAvatar = new Map<string, string>();
+    const preservedRoleState = new Map<string, PreservedRoleRow>();
     for (const row of existingRoleRows.results ?? []) {
+      preservedRoleState.set(row.role_key, row);
       const avatar = row.avatar ?? "";
       if (!avatar) continue;
       if (avatar === (previousAccountAvatar.get(row.account_user_id) ?? "")) continue;
@@ -473,24 +490,33 @@ export async function handleData(request: Request, env: Env): Promise<Response> 
     ];
     for (const account of parsed.accounts) {
       for (const role of account.roles) {
+        const key = roleKey(role.game, role.roleId);
+        const previous = preservedRoleState.get(key);
         statements.push(
           env.DB.prepare(
             `INSERT INTO role_index (
                user_id, role_key, role_id, account_user_id, game, server_id, nickname, level, avatar,
-               cloud_sign, created_at, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+               cloud_sign, last_status, last_run_id, last_run_date, last_checked_at, last_code,
+               last_error, created_at, updated_at
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ).bind(
             user.id,
-            roleKey(role.game, role.roleId),
+            key,
             role.roleId,
             account.userId,
             role.game,
             role.serverId,
             role.nickname || null,
             role.level,
-            preservedRoleAvatar.get(roleKey(role.game, role.roleId)) ?? null,
+            preservedRoleAvatar.get(key) ?? null,
             role.cloudSign ? 1 : 0,
-            now,
+            previous?.last_status ?? null,
+            previous?.last_run_id ?? null,
+            previous?.last_run_date ?? null,
+            previous?.last_checked_at ?? null,
+            previous?.last_code ?? null,
+            previous?.last_error ?? null,
+            previous?.created_at ?? now,
             now,
           ),
         );

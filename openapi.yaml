@@ -2433,15 +2433,19 @@ components:
           example: 1
         success:
           type: integer
+          description: 今天（UTC+8，零点换日）签到成功的角色数
           example: 0
         alreadySigned:
           type: integer
+          description: 今天（UTC+8）签到结果为已签的角色数
           example: 0
         failed:
           type: integer
+          description: 今天（UTC+8）签到失败的角色数
           example: 2
         neverChecked:
           type: integer
+          description: 今天（UTC+8）尚无签到结果的角色数
           example: 0
         pendingToday:
           type: integer

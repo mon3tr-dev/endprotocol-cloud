@@ -19,7 +19,7 @@ import {
 } from "./time";
 import type { Env, Game, RoleIndexRow, RunRow } from "./types";
 
-interface RoleStats {
+export interface RoleStats {
   total: number;
   cloudSignEnabled: number;
   success: number;
@@ -41,16 +41,18 @@ function emptyStats(): RoleStats {
   };
 }
 
-function accumulate(stats: RoleStats, row: RoleIndexRow, today: string): void {
+export function accumulate(stats: RoleStats, row: RoleIndexRow, today: string): void {
   stats.total += 1;
   const cloudSign = Boolean(row.cloud_sign);
+  // 「今日」以 UTC+8 零点换日：只有 last_run_date 为今天的结果才计入今日状态，昨天的成功/失败不算今天。
+  const ranToday = row.last_run_date === today && row.last_status !== null;
   if (cloudSign) {
     stats.cloudSignEnabled += 1;
-    if (row.last_run_date !== today) stats.pendingToday += 1;
+    if (!ranToday) stats.pendingToday += 1;
   }
-  if (row.last_status === "success") stats.success += 1;
-  else if (row.last_status === "already_signed") stats.alreadySigned += 1;
-  else if (row.last_status === "failed") stats.failed += 1;
+  if (ranToday && row.last_status === "success") stats.success += 1;
+  else if (ranToday && row.last_status === "already_signed") stats.alreadySigned += 1;
+  else if (ranToday && row.last_status === "failed") stats.failed += 1;
   else stats.neverChecked += 1;
 }
 

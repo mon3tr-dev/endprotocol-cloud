@@ -395,7 +395,7 @@ Authorization: Bearer <token>
 3. 调用 `PUT /api/v1/data`，请求体必须同时带：
    - `"consent": true`
    - `"consentVersion": "<requiredConsentVersion>"`
-4. 每次成功上传都会记录同意时间、清空撤回时间、`revision + 1`，并用新数据整体替换 R2 配置文件与 D1 `role_index`（历史 `runs` / `run_items` 保留）。
+4. 每次成功上传都会记录同意时间、清空撤回时间、`revision + 1`，并用新数据整体替换 R2 配置文件与 D1 `role_index`（历史 `runs` / `run_items` 保留）。重建时按 `role_key` 保留原行的最近签到状态（`last_status` / `last_run_id` / `last_run_date` / `last_checked_at` / `last_code` / `last_error`）与 `created_at`，因此签到完成后再次上传档案不会把当天「已签到」状态清空；真正新增的角色按全新状态处理。
 5. 上传请求必须带 `X-EndProtocol-Client: endprotocol`；网页或脚本缺少该头会得到 `403 CLIENT_UPLOAD_REQUIRED`。该限制只用于确保数据由桌面客户端上传，部署者仍应保护好账户凭据。
 6. `DELETE /api/v1/data` 撤回同意，删除 R2 前缀、`role_index`、`runs`、`run_items`，重置计数；账户与会话保留。
 
@@ -631,7 +631,8 @@ Authorization: Bearer <token>
 }
 ```
 
-- `pendingToday`：开启云端签到、且 `last_run_date` 不等于今天（UTC+8）的角色数。
+- `pendingToday`：开启云端签到、且今日（UTC+8，零点换日）尚无签到结果的角色数。
+- `success` / `alreadySigned` / `failed`：仅统计 `last_run_date` 等于今天（UTC+8）的角色；跨天后昨日结果不再计入，未跑当日任务的角色归入 `neverChecked`（与 `pendingToday` 对应）。
 - `nextPrimaryAt` / `nextRetryAt`：严格晚于当前时刻的下一次 08:00 / 16:00（UTC）。
 - `today.primaryRun` / `today.retryRun` 为当天对应 `kind` 的任务摘要（用于轮询进度）。
 
